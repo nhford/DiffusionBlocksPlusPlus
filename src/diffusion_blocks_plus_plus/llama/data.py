@@ -178,7 +178,7 @@ def prepare_training_batch(
         num_batches, block_lambda_min, block_lambda_max, input_embeddings.device
     )
     noise = torch.randn_like(noisy_embeddings)
-    noisy_embeddings += noisy_embeddings * torch.exp(lambdas[:, None, None]) + noise
+    noisy_embeddings = noisy_embeddings * torch.exp(lambdas[:, None, None]) + noise
 
     # Normalize input embeddings
     noisy_embeddings /= torch.sqrt(torch.exp(lambdas[:, None, None] * 2) + 1)
