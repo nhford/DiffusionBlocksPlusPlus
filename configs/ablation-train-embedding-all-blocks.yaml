@@ -1,0 +1,18 @@
+# Ablation: embedding trained in every block (not just the first)
+data_config:
+  sequence_length: 256
+  num_examples_train: 100000
+  batch_size_train: 64
+  num_examples_test: 1000
+  batch_size_test: 256
+model_config:
+  apply_freq_fix: true
+  timestep_conditioning: uniform
+  use_timestep_embedding: true
+train_config:
+  num_epochs: 1
+  warmup_steps: 100
+  train_embedding_first_block_only: false
+test_config:
+  eval_num_steps: 4
+  sampler: dpmpp_2m
