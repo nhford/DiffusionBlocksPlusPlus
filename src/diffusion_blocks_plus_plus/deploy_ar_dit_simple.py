@@ -395,6 +395,7 @@ if __name__ == "__main__":
         Path(metrics_save_path).parent.mkdir(parents=True, exist_ok=True)
         pandas.DataFrame(results_dict).to_csv(metrics_save_path)
 
+        config_save_path.parent.mkdir(parents=True, exist_ok=True)
         save_config(config_save_path, run_config)
 
     if action == "evaluate":
