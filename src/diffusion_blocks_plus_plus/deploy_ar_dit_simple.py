@@ -225,16 +225,14 @@ def evaluate_model(
         assert isinstance(masked_positions, torch.Tensor)
         assert masked_positions.shape == (batch_size, sequence_length)
 
-        # Add 1 to the per-channel variance due to the embedding variance.
-        initial_variance = math.exp(-model.block_boundaries[0]) ** 2 + 1
-        initial_stdev = math.sqrt(initial_variance)
-
         clean_embeddings = model.embed_input_ids(token_ids[:, :-1])
         assert clean_embeddings.shape == (
             batch_size,
             sequence_length - 1,
             clean_embeddings.shape[2],
         )
+
+        noisy_embeddings = torch.randn_like(clean_embeddings)
 
         attention_mask = build_bd3lm_train_attention_mask(
             masked_positions, test_config.bd3_lm_block_size
@@ -263,9 +261,6 @@ def evaluate_model(
             """Get the logit predictions for an embedding's denoised embedding."""
             model.eval()
 
-            # Normalize inputs
-            noisy_embeddings = noisy_embeddings / math.sqrt(math.exp(-lam) ** 2 + 1)
-
             inputs_embeds = torch.cat([clean_embeddings, noisy_embeddings], dim=1)
 
             lambda_tensor = build_lambdas(
@@ -286,18 +281,16 @@ def evaluate_model(
             return logits[:, sequence_length - 1 :, :]
 
         @torch.no_grad
-        def ODE(noisy_embeddings: torch.Tensor, lam: float) -> torch.Tensor:
-            """Get the change in hidden embedding with respect to sigma at log-SNR lambda"""
+        def data_prediction(noisy_embeddings: torch.Tensor, lam: float) -> torch.Tensor:
+            """Predict the clean embedding from a constant variance input."""
             noisy_logits = get_logits(noisy_embeddings, lam)
-            expected = model.embed_output_logits(noisy_logits)
-            return (noisy_embeddings - expected) / math.exp(-lam)
+            return model.embed_output_logits(noisy_logits)
 
         noise_levels = noise_schedule.get_discrete_stdevs(test_config.eval_num_steps)
 
-        noisy_embeddings = torch.randn_like(clean_embeddings) * initial_stdev
         lambdas = [-math.log(stdev) for stdev in noise_levels]
         noisy_embeddings = sample(
-            noisy_embeddings, lambdas, ODE, sampler=test_config.sampler
+            noisy_embeddings, lambdas, data_prediction, sampler=test_config.sampler
         )
         lambda_final = lambdas[-1]
         predictions = get_logits(noisy_embeddings, lambda_final).argmax(-1)
