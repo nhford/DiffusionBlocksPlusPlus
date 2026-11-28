@@ -2,7 +2,7 @@
 data_config:
   sequence_length: 256
   num_examples_train: 100000
-  batch_size_train: 64
+  batch_size_train: 256
   num_examples_test: 1000
   batch_size_test: 256
 model_config:
