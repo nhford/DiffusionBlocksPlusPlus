@@ -119,8 +119,8 @@ def prepare_training_batch(
     input_ids: torch.Tensor,
     input_embeddings: torch.Tensor,
     token_mask: torch.Tensor,
-    block_min_stdev: float,
-    block_max_stdev: float,
+    block_lambda_min: float,
+    block_lambda_max: float,
     bd3_lm_block_size: int,
     distribution: NoiseLevelDistribution,
 ):
@@ -140,20 +140,20 @@ def prepare_training_batch(
             embeddings corresponding to `input_ids`.
         token_mask: A shape `(B, S)` tensor containing 1 at locations
             with non-padding tokens, and 0 at locations with padding tokens.
-        min_stdev: The minimum noise standard deviation that will be
-            assigned to the target block dueing evaluation.
-        max_stdev: The maximum noise standard deviation that will be
+        block_lambda_min: The minimum lambda (log-SNR) that will be
+            assigned to the target block during evaluation.
+        block_lambda_max: The maximum lambda (log-SNR) that will be
             assigned to the target block during evaluation.
 
     Returns:
         A tuple
-        `(features, position_ids, stdevs, attention, labels, labels_mask)`.
+        `(features, position_ids, lambdas, attention, labels, labels_mask)`.
         - `features` is a shape `(B, (S * 2 - 2), H)` tensor containing both
             clean and noisy embeddings.
         - `position_ids` is a shape `(B, (S * 2 - 2))` tensor containing
             position ids for each embedding.
-        - `stdevs` is a shape `(B,)` tensor containing containing noise
-            stdevs for each batch.
+        - `lambdas` is a shape `(B,)` tensor containing the sampled lambda
+            (log-SNR, `-log(stdev)`) for each batch.
         - `attention` is a shape `(B, 1, (S * 2 - 2), (S * 2 - 2))` tensor
             containing the attention mask for this batch.
         - `labels is` a shape `(B, (S * 2 - 2))` tensor containing the
@@ -174,14 +174,14 @@ def prepare_training_batch(
     noisy_embeddings: torch.Tensor = input_embeddings[:, 1:, :].clone()
 
     # Add noise to noisy embeddings
-    stdevs = distribution.get_training_stdevs(
-        num_batches, block_min_stdev, block_max_stdev, input_embeddings.device
+    lambdas = distribution.get_training_lambdas(
+        num_batches, block_lambda_min, block_lambda_max, input_embeddings.device
     )
     noise = torch.randn_like(noisy_embeddings)
-    noisy_embeddings += stdevs[:, None, None] * noise
+    noisy_embeddings += noisy_embeddings * torch.exp(lambdas[:, None, None]) + noise
 
     # Normalize input embeddings
-    noisy_embeddings /= torch.sqrt(stdevs[:, None, None] ** 2 + 1)
+    noisy_embeddings /= torch.sqrt(torch.exp(lambdas[:, None, None] * 2) + 1)
 
     features = torch.cat([clean_embeddings, noisy_embeddings], dim=1)
 
@@ -211,4 +211,4 @@ def prepare_training_batch(
         dim=1,
     )
 
-    return features, position_ids, stdevs, attention, labels, labels_mask
+    return features, position_ids, lambdas, attention, labels, labels_mask

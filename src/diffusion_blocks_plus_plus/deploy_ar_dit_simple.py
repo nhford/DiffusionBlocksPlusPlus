@@ -50,9 +50,9 @@ def train_block(
 ):
     model.train()
 
-    min_stdev, max_stdev = (
-        math.exp(-model.block_boundaries[block_idx + 1]),
-        math.exp(-model.block_boundaries[block_idx]),
+    lambda_min, lambda_max = (
+        model.block_boundaries[block_idx],
+        model.block_boundaries[block_idx + 1],
     )
 
     memory_tracker = MemoryTracker(model, optimizer, device)
@@ -75,13 +75,13 @@ def train_block(
         assert isinstance(masked_positions, torch.Tensor)
         assert masked_positions.shape == (batch_size, sequence_length)
 
-        features, position_ids, sigmas, attention, labels, labels_mask = (
+        features, position_ids, lambdas, attention, labels, labels_mask = (
             prepare_training_batch(
                 input_ids=token_ids,
                 input_embeddings=model.embed_input_ids(token_ids),
                 token_mask=masked_positions,
-                block_min_stdev=min_stdev,
-                block_max_stdev=max_stdev,
+                block_lambda_min=lambda_min,
+                block_lambda_max=lambda_max,
                 distribution=noise_schedule,
                 bd3_lm_block_size=train_config.bd3_lm_block_size,
             )
@@ -91,7 +91,7 @@ def train_block(
             inputs_embeds=features,
             attention_mask=attention,
             position_ids=position_ids,
-            lam=build_lambdas(features, -sigmas.log(), model.timestep_conditioning),
+            lam=build_lambdas(features, lambdas, model.timestep_conditioning),
             block_idx=block_idx,
         )
 
