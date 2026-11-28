@@ -322,6 +322,8 @@ if __name__ == "__main__":
     parser.add_argument("-o", "--save-ckpt")
     parser.add_argument("-l", "--log-path")
     parser.add_argument("-c", "--config")
+    parser.add_argument("--wandb-name")
+    parser.add_argument("-n", "--name")
 
     args = parser.parse_args()
 
@@ -329,9 +331,12 @@ if __name__ == "__main__":
         raise ValueError("Must choose train or evaluate")
     action = args.action
 
-    default_output_path = (
-        Path.cwd() / "outputs" / f"run-{datetime.now():%Y-%m-%d_%H-%M-%S}"
-    )
+    if args.name is not None:
+        default_output_path = Path.cwd() / "outputs" / args.name
+    else:
+        default_output_path = (
+            Path.cwd() / "outputs" / f"run-{datetime.now():%Y-%m-%d_%H-%M-%S}"
+        )
 
     config_save_path = default_output_path / "config.yaml"
 
@@ -355,6 +360,7 @@ if __name__ == "__main__":
     wandb.init(
         project="dblocks-tinystories",
         job_type=action,
+        name=args.wandb_name if args.wandb_name is not None else args.name,
         config=asdict(run_config),
     )
 
