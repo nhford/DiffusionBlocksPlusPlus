@@ -9,3 +9,5 @@ train_config:
   warmup_steps: 100
 test_config:
   eval_num_steps: 4
+  # sampler: karras_euler
+  sampler: dpmpp_2m
