@@ -286,9 +286,7 @@ def evaluate_model(
             noisy_logits = get_logits(noisy_embeddings, lam)
             return model.embed_output_logits(noisy_logits)
 
-        noise_levels = noise_schedule.get_discrete_stdevs(test_config.eval_num_steps)
-
-        lambdas = [-math.log(stdev) for stdev in noise_levels]
+        lambdas = noise_schedule.get_discrete_lambdas(test_config.eval_num_steps)
         noisy_embeddings = sample(
             noisy_embeddings, lambdas, data_prediction, sampler=test_config.sampler
         )

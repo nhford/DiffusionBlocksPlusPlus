@@ -90,7 +90,7 @@ class NoiseLevelDistribution:
             block_lambdas.append(float(-(self.p_mean + self.p_std * norm.ppf(p))))
         return block_lambdas
 
-    def get_discrete_stdevs(
+    def get_discrete_lambdas(
         self,
         num_steps: int,
     ) -> list[float]:
@@ -103,9 +103,6 @@ class NoiseLevelDistribution:
         log_stdev_max = np.log(self.stdev_max)
         cdf_min = norm.cdf((log_stdev_min - self.p_mean) / self.p_std)
         cdf_max = norm.cdf((log_stdev_max - self.p_mean) / self.p_std)
-        cdf_points = np.linspace(cdf_min, cdf_max, num_steps)
-        stdevs = np.exp(self.p_mean + self.p_std * norm.ppf(cdf_points))
-        stdevs = torch.tensor(stdevs, dtype=torch.float32)
-        stdevs = torch.flip(stdevs, dims=[0])
-        stdevs = stdevs.tolist()
-        return stdevs
+        cdf_points = np.linspace(cdf_max, cdf_min, num_steps)
+        log_stdevs = self.p_mean + self.p_std * norm.ppf(cdf_points)
+        return (-log_stdevs).astype(np.float32).tolist()
