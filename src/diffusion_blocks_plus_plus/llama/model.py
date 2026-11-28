@@ -892,6 +892,7 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
         inputs_embeds: torch.Tensor,
         lam: torch.Tensor | None = None,
         block_idx: int | None = None,
+        logits_to_keep: int | torch.Tensor = 0,
     ):
         if lam is None and self.embed_timesteps:
             raise ValueError("Must specify lam when embed_timesteps is true")
@@ -914,5 +915,6 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
             inputs_embeds=inputs_embeds,
             attention_mask=attention_mask,
             position_ids=position_ids,
+            logits_to_keep=logits_to_keep,
             **timestep_embedding,
         )

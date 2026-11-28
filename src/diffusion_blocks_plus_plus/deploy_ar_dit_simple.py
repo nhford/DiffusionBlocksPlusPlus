@@ -93,16 +93,19 @@ def train_block(
             position_ids=position_ids,
             lam=build_lambdas(features, lambdas, model.timestep_conditioning),
             block_idx=block_idx,
+            logits_to_keep=sequence_length - 1,
         )
 
         memory_tracker.measure_mem_act()
 
         logits = outputs.logits
         assert isinstance(logits, torch.Tensor)
-        assert logits.shape == (batch_size, sequence_length * 2 - 2, model.vocab_size)
+        assert logits.shape == (batch_size, sequence_length - 1, model.vocab_size)
 
-        loss = F.cross_entropy(logits.permute(0, 2, 1), labels, reduction="none")
-        loss = (loss * labels_mask).sum() / labels_mask.sum()
+        keep = labels_mask[:, sequence_length - 1 :].bool()
+        loss = F.cross_entropy(
+            logits[keep], labels[:, sequence_length - 1 :][keep], reduction="mean"
+        )
         loss.backward()
 
         memory_tracker.measure_mem_grad(block_idx)
@@ -274,11 +277,12 @@ def evaluate_model(
                 attention_mask=attention_mask,
                 position_ids=position_ids,
                 lam=lambda_tensor,
+                logits_to_keep=sequence_length - 1,
             )
 
             logits = outputs.logits
             assert logits is not None
-            return logits[:, sequence_length - 1 :, :]
+            return logits
 
         @torch.no_grad
         def data_prediction(noisy_embeddings: torch.Tensor, lam: float) -> torch.Tensor:
