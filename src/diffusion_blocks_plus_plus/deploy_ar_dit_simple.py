@@ -101,11 +101,10 @@ def train_block(
         logits = outputs.logits
         assert isinstance(logits, torch.Tensor)
         assert logits.shape == (batch_size, sequence_length - 1, model.vocab_size)
-
-        keep = labels_mask[:, sequence_length - 1 :].bool()
-        loss = F.cross_entropy(
-            logits[keep], labels[:, sequence_length - 1 :][keep], reduction="mean"
-        )
+        noisy_labels = labels[:, sequence_length - 1 :]
+        noisy_mask = labels_mask[:, sequence_length - 1 :]
+        loss = F.cross_entropy(logits.permute(0, 2, 1), noisy_labels, reduction="none")
+        loss = (loss * noisy_mask).sum() / noisy_mask.sum()
         loss.backward()
 
         memory_tracker.measure_mem_grad(block_idx)
