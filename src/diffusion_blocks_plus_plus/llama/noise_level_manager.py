@@ -32,36 +32,38 @@ class NoiseLevelDistribution:
         self.stdev_min = stdev_min
         self.stdev_max = stdev_max
 
-    def get_training_stdevs(
-        self, num_batches: int, block_stdev_min: float, block_stdev_max: float, device
+    def get_training_lambdas(
+        self,
+        num_batches: int,
+        block_lambda_min: float,
+        block_lambda_max: float,
+        device,
     ):
-        """Get a batch of randomly sampled noise standard deviations for a block
+        """Get a batch of randomly sampled log-SNRs (lambdas) for a block
         during training.
 
         Args:
             num_batches: The number of samples to take.
-            stdev_min: The minimum noise level assigned to the block at test
+            block_lambda_min: The minimum lambda assigned to the block at test
                 time.
-            stdev_max: The maximum noise level assigned to the block at test
+            block_lambda_max: The maximum lambda assigned to the block at test
                 time.
             device: The device to place the output in.
 
         Returns:
-            A tensor of shape `(num_batches,)` with the sampled noise levels.
+            A tensor of shape `(num_batches,)` with the sampled lambdas.
 
         Adapted from the DiffusionBlocks repository.
         """
-        log_stdev_min = math.log(block_stdev_min)
-        log_stdev_max = math.log(block_stdev_max)
-
-        log_stdev_range = log_stdev_max - log_stdev_min
+        lambda_range = block_lambda_max - block_lambda_min
 
         # Expand the range as per the DiffusionBlocks paper.
-        log_stdev_min -= log_stdev_range * self.gamma
-        log_stdev_max += log_stdev_range * self.gamma
+        block_lambda_min -= lambda_range * self.gamma
+        block_lambda_max += lambda_range * self.gamma
 
-        z_min = (log_stdev_min - self.p_mean) / self.p_std
-        z_max = (log_stdev_max - self.p_mean) / self.p_std
+        # lambda = -log(stdev) is normally distributed with mean -p_mean.
+        z_min = (block_lambda_min + self.p_mean) / self.p_std
+        z_max = (block_lambda_max + self.p_mean) / self.p_std
 
         percentile_min = norm.cdf(z_min).item()
         percentile_max = norm.cdf(z_max).item()
@@ -73,25 +75,22 @@ class NoiseLevelDistribution:
         )
 
         z = math.sqrt(2) * torch.erfinv(percentile * 2 - 1)
-        log_stdev = self.p_mean + self.p_std * z
-        stdev = log_stdev.exp()
-        return stdev
+        return -self.p_mean + self.p_std * z
 
-    def get_block_stdevs(
+    def get_block_lambdas(
         self,
         num_layers: int,
     ) -> list[float]:
-        """From src/diffusion_blocks_plus_plus/vit/dblock_modules.py"""
+        """Get boundaries of the log-SNRs handled by each block"""
         cdf_min = norm.cdf((np.log(self.stdev_min) - self.p_mean) / self.p_std)
         cdf_max = norm.cdf((np.log(self.stdev_max) - self.p_mean) / self.p_std)
-        block_stdevs = []
-        for i in range(num_layers + 1):
+        block_lambdas = []
+        for i in reversed(range(num_layers + 1)):
             p = cdf_min + (cdf_max - cdf_min) * (i / num_layers)
-            stdev = np.exp(self.p_mean + self.p_std * norm.ppf(p))
-            block_stdevs.append(stdev)
-        return block_stdevs
+            block_lambdas.append(float(-(self.p_mean + self.p_std * norm.ppf(p))))
+        return block_lambdas
 
-    def get_discrete_stdevs(
+    def get_discrete_lambdas(
         self,
         num_steps: int,
     ) -> list[float]:
@@ -104,9 +103,6 @@ class NoiseLevelDistribution:
         log_stdev_max = np.log(self.stdev_max)
         cdf_min = norm.cdf((log_stdev_min - self.p_mean) / self.p_std)
         cdf_max = norm.cdf((log_stdev_max - self.p_mean) / self.p_std)
-        cdf_points = np.linspace(cdf_min, cdf_max, num_steps)
-        stdevs = np.exp(self.p_mean + self.p_std * norm.ppf(cdf_points))
-        stdevs = torch.tensor(stdevs, dtype=torch.float32)
-        stdevs = torch.flip(stdevs, dims=[0])
-        stdevs = stdevs.tolist()
-        return stdevs
+        cdf_points = np.linspace(cdf_max, cdf_min, num_steps)
+        log_stdevs = self.p_mean + self.p_std * norm.ppf(cdf_points)
+        return (-log_stdevs).astype(np.float32).tolist()

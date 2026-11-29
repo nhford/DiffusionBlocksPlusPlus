@@ -27,7 +27,7 @@ from .llama.config import (
     save_config,
 )
 from .llama.data import (
-    build_timesteps,
+    build_lambdas,
     load_data,
     prepare_training_batch,
 )
@@ -50,7 +50,7 @@ def train_block(
 ):
     model.train()
 
-    min_stdev, max_stdev = (
+    lambda_min, lambda_max = (
         model.block_boundaries[block_idx],
         model.block_boundaries[block_idx + 1],
     )
@@ -75,13 +75,13 @@ def train_block(
         assert isinstance(masked_positions, torch.Tensor)
         assert masked_positions.shape == (batch_size, sequence_length)
 
-        features, position_ids, sigmas, attention, labels, labels_mask = (
+        features, position_ids, lambdas, attention, labels, labels_mask = (
             prepare_training_batch(
                 input_ids=token_ids,
                 input_embeddings=model.embed_input_ids(token_ids),
                 token_mask=masked_positions,
-                block_min_stdev=min_stdev,
-                block_max_stdev=max_stdev,
+                block_lambda_min=lambda_min,
+                block_lambda_max=lambda_max,
                 distribution=noise_schedule,
                 bd3_lm_block_size=train_config.bd3_lm_block_size,
             )
@@ -91,20 +91,20 @@ def train_block(
             inputs_embeds=features,
             attention_mask=attention,
             position_ids=position_ids,
-            timestep=build_timesteps(
-                features, sigmas.log(), model.timestep_conditioning
-            ),
+            lam=build_lambdas(features, lambdas, model.timestep_conditioning),
             block_idx=block_idx,
+            logits_to_keep=sequence_length - 1,
         )
 
         memory_tracker.measure_mem_act()
 
         logits = outputs.logits
         assert isinstance(logits, torch.Tensor)
-        assert logits.shape == (batch_size, sequence_length * 2 - 2, model.vocab_size)
-
-        loss = F.cross_entropy(logits.permute(0, 2, 1), labels, reduction="none")
-        loss = (loss * labels_mask).sum() / labels_mask.sum()
+        assert logits.shape == (batch_size, sequence_length - 1, model.vocab_size)
+        noisy_labels = labels[:, sequence_length - 1 :]
+        noisy_mask = labels_mask[:, sequence_length - 1 :]
+        loss = F.cross_entropy(logits.permute(0, 2, 1), noisy_labels, reduction="none")
+        loss = (loss * noisy_mask).sum() / noisy_mask.sum()
         loss.backward()
 
         memory_tracker.measure_mem_grad(block_idx)
@@ -159,12 +159,19 @@ def train_model(
                 step_metric=f"train/block_{block_idx}/step",
             )
 
-    for block_idx in tqdm(range(model.num_blocks - 1, -1, -1), desc="Block"):
+    for block_idx in tqdm(range(model.num_blocks), desc="Block"):
         model.set_primary_device(device)
         model.set_loaded_block(block_idx)
 
+        train_embedding = (
+            not train_config.train_embedding_first_block_only or block_idx == 0
+        )
+        for param in model.input_embedding.parameters():
+            param.requires_grad_(train_embedding)
+
         optimizer = AdamW(
-            model.block_parameters(block_idx, True), lr=train_config.learning_rate
+            model.block_parameters(block_idx, train_embedding),
+            lr=train_config.learning_rate,
         )
 
         scheduler = LambdaLR(
@@ -220,16 +227,14 @@ def evaluate_model(
         assert isinstance(masked_positions, torch.Tensor)
         assert masked_positions.shape == (batch_size, sequence_length)
 
-        # Add 1 to the per-channel variance due to the embedding variance.
-        initial_variance = model.block_boundaries[-1] ** 2 + 1
-        initial_stdev = math.sqrt(initial_variance)
-
         clean_embeddings = model.embed_input_ids(token_ids[:, :-1])
         assert clean_embeddings.shape == (
             batch_size,
             sequence_length - 1,
             clean_embeddings.shape[2],
         )
+
+        noisy_embeddings = torch.randn_like(clean_embeddings)
 
         attention_mask = build_bd3lm_train_attention_mask(
             masked_positions, test_config.bd3_lm_block_size
@@ -248,7 +253,7 @@ def evaluate_model(
         @torch.no_grad
         def get_logits(
             noisy_embeddings: torch.Tensor,
-            timestep: float,
+            lam: float,
             *,
             clean_embeddings=clean_embeddings,
             attention_mask=attention_mask,
@@ -258,14 +263,11 @@ def evaluate_model(
             """Get the logit predictions for an embedding's denoised embedding."""
             model.eval()
 
-            # Normalize inputs
-            noisy_embeddings = noisy_embeddings / math.sqrt(math.exp(timestep) ** 2 + 1)
-
             inputs_embeds = torch.cat([clean_embeddings, noisy_embeddings], dim=1)
 
-            timestep_tensor = build_timesteps(
+            lambda_tensor = build_lambdas(
                 inputs_embeds,
-                timestep,
+                lam,
                 model.timestep_conditioning,
             )
 
@@ -273,29 +275,26 @@ def evaluate_model(
                 inputs_embeds=inputs_embeds,
                 attention_mask=attention_mask,
                 position_ids=position_ids,
-                timestep=timestep_tensor,
+                lam=lambda_tensor,
+                logits_to_keep=sequence_length - 1,
             )
 
             logits = outputs.logits
             assert logits is not None
-            return logits[:, sequence_length - 1 :, :]
+            return logits
 
         @torch.no_grad
-        def ODE(noisy_embeddings: torch.Tensor, timestep: float) -> torch.Tensor:
-            """Get the change in hidden embedding with respect to timestep"""
-            noisy_logits = get_logits(noisy_embeddings, timestep)
-            expected = model.embed_output_logits(noisy_logits)
-            return (noisy_embeddings - expected) / math.exp(timestep)
+        def data_prediction(noisy_embeddings: torch.Tensor, lam: float) -> torch.Tensor:
+            """Predict the clean embedding from a constant variance input."""
+            noisy_logits = get_logits(noisy_embeddings, lam)
+            return model.embed_output_logits(noisy_logits)
 
-        noise_levels = noise_schedule.get_discrete_stdevs(test_config.eval_num_steps)
-
-        noisy_embeddings = torch.randn_like(clean_embeddings) * initial_stdev
-        timesteps = [math.log(stdev) for stdev in noise_levels]
+        lambdas = noise_schedule.get_discrete_lambdas(test_config.eval_num_steps)
         noisy_embeddings = sample(
-            noisy_embeddings, timesteps, ODE, sampler=test_config.sampler
+            noisy_embeddings, lambdas, data_prediction, sampler=test_config.sampler
         )
-        t_final = timesteps[-1]
-        predictions = get_logits(noisy_embeddings, t_final).argmax(-1)
+        lambda_final = lambdas[-1]
+        predictions = get_logits(noisy_embeddings, lambda_final).argmax(-1)
         assert predictions.shape == (batch_size, (sequence_length - 1))
 
         correct = predictions == token_ids[:, 1:]
@@ -326,6 +325,8 @@ if __name__ == "__main__":
     parser.add_argument("-o", "--save-ckpt")
     parser.add_argument("-l", "--log-path")
     parser.add_argument("-c", "--config")
+    parser.add_argument("--wandb-name")
+    parser.add_argument("-n", "--name")
 
     args = parser.parse_args()
 
@@ -333,9 +334,12 @@ if __name__ == "__main__":
         raise ValueError("Must choose train or evaluate")
     action = args.action
 
-    default_output_path = (
-        Path.cwd() / "outputs" / f"run-{datetime.now():%Y-%m-%d_%H-%M-%S}"
-    )
+    if args.name is not None:
+        default_output_path = Path.cwd() / "outputs" / args.name
+    else:
+        default_output_path = (
+            Path.cwd() / "outputs" / f"run-{datetime.now():%Y-%m-%d_%H-%M-%S}"
+        )
 
     config_save_path = default_output_path / "config.yaml"
 
@@ -359,6 +363,7 @@ if __name__ == "__main__":
     wandb.init(
         project="dblocks-tinystories",
         job_type=action,
+        name=args.wandb_name if args.wandb_name is not None else args.name,
         config=asdict(run_config),
     )
 
@@ -370,10 +375,9 @@ if __name__ == "__main__":
 
     if checkpoint_load_path is None:
         # Block boundaries must follow the configured noise distribution.
-        run_config.model_config.block_boundaries = [
-            float(b)
-            for b in noise_schedule.get_block_stdevs(run_config.model_config.num_blocks)
-        ]
+        run_config.model_config.block_boundaries = noise_schedule.get_block_lambdas(
+            run_config.model_config.num_blocks
+        )
         model = LlamaDiTForCausalLM(run_config.model_config)
     else:
         model = LlamaDiTForCausalLM.from_pretrained(checkpoint_load_path)
@@ -394,6 +398,7 @@ if __name__ == "__main__":
         Path(metrics_save_path).parent.mkdir(parents=True, exist_ok=True)
         pandas.DataFrame(results_dict).to_csv(metrics_save_path)
 
+        config_save_path.parent.mkdir(parents=True, exist_ok=True)
         save_config(config_save_path, run_config)
 
     if action == "evaluate":
