@@ -111,9 +111,11 @@ uv run main.py test cifar100 --model_type dblock \
 
 ## Llama generation quality
 
-Save one JSONL record per example with `reference` and `generation` strings.
-Extra fields such as `prompt` are allowed. Use the same reference cohort for
-both model types.
+The scorer uses the paper's MAUVE scaling factor (0.2) and 1,024-token text
+limit by default. For a paper-matched cohort, save 1,000 JSONL records, one per
+prompt, each with a `reference` and five 50-token continuations in
+`generations`. Extra fields such as `prompt` are allowed. Both models should
+use the same prompts and references.
 
 ```bash
 uv run python -m diffusion_blocks_plus_plus.mauve_eval \
@@ -126,9 +128,14 @@ Each line should look like:
 {
   "prompt": "Once upon a time",
   "reference": "...human text...",
-  "generation": "...model text..."
+  "generations": ["...completion 1...", "...completion 2...", "...completion 3...", "...completion 4...", "...completion 5..."]
 }
 ```
+
+One `generation` string per record is also accepted for smaller runs. Scores
+are saved by default under `inference_results/llama/`; pass `--output` to
+choose another result file. The existing inference artifacts are under
+`inference_results/vit/`.
 
 ## Development
 

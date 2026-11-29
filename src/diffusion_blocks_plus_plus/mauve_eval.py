@@ -7,6 +7,8 @@ from pathlib import Path
 import mauve
 
 LLAMA_RESULTS_DIR = Path("inference_results/llama")
+MAUVE_FEATURIZER = "gpt2-large"
+MAUVE_SEED = 25
 
 
 def load_pairs(path: str) -> tuple[list[str], list[str]]:
@@ -15,10 +17,12 @@ def load_pairs(path: str) -> tuple[list[str], list[str]]:
         for line in Path(path).read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    return (
-        [record["reference"] for record in records],
-        [record["generation"] for record in records],
-    )
+    references = [record["reference"] for record in records]
+    generations = []
+    for record in records:
+        outputs = record.get("generations", record.get("generation"))
+        generations.extend(outputs if isinstance(outputs, list) else [outputs])
+    return references, generations
 
 
 def main():
@@ -36,7 +40,8 @@ def main():
         default=-1,
         help="MAUVE featurization device (-1 for CPU, 0 or higher for CUDA)",
     )
-    parser.add_argument("--mauve-max-text-length", type=int, default=256)
+    parser.add_argument("--mauve-max-text-length", type=int, default=1024)
+    parser.add_argument("--mauve-scaling-factor", type=float, default=0.2)
     parser.add_argument(
         "--output",
         help="result JSON path (default: inference_results/llama/<input>_mauve.json)",
@@ -47,13 +52,18 @@ def main():
     result = mauve.compute_mauve(
         p_text=references,
         q_text=generations,
+        num_buckets="auto",
+        featurize_model_name=MAUVE_FEATURIZER,
         device_id=args.mauve_device,
         max_text_length=args.mauve_max_text_length,
+        mauve_scaling_factor=args.mauve_scaling_factor,
+        seed=MAUVE_SEED,
         verbose=True,
     )
     print(f"MAUVE: {result.mauve:.6f}")
     print(f"Frontier integral: {result.frontier_integral:.6f}")
-    print(f"Examples: {len(references)}")
+    print(f"References: {len(references)}")
+    print(f"Generations: {len(generations)}")
 
     output_path = (
         Path(args.output)
@@ -65,11 +75,15 @@ def main():
         json.dumps(
             {
                 "input": args.input,
-                "examples": len(references),
+                "reference_examples": len(references),
+                "generation_examples": len(generations),
                 "mauve": result.mauve,
                 "frontier_integral": result.frontier_integral,
                 "mauve_device": args.mauve_device,
+                "mauve_featurizer": MAUVE_FEATURIZER,
                 "mauve_max_text_length": args.mauve_max_text_length,
+                "mauve_scaling_factor": args.mauve_scaling_factor,
+                "mauve_seed": MAUVE_SEED,
             },
             indent=2,
         )
