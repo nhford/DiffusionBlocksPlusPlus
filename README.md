@@ -109,45 +109,39 @@ uv run main.py test cifar100 --model_type dblock \
     --ckpt_path "$CKPT_PATH" --num_blocks 3 --num_inference_steps 12
 ```
 
-## Llama generation quality (MAUVE)
-
-MAUVE is installed with the regular project dependencies:
-
-```bash
-uv sync
-```
+## Llama generation quality
 
 Save one JSONL record per example with `reference` and `generation` strings.
 Extra fields such as `prompt` are allowed. Use the same reference cohort for
 both model types.
 
 ```bash
-uv run python -m diffusion_blocks_plus_plus.mauve_eval score \
+uv run python -m diffusion_blocks_plus_plus.mauve_eval \
     --input results/dblock-generations.jsonl
 ```
 
 Each line should look like:
 
 ```json
-{"prompt":"Once upon a time","reference":"...human text...","generation":"...model text..."}
+{
+  "prompt": "Once upon a time",
+  "reference": "...human text...",
+  "generation": "...model text..."
+}
 ```
-
-Scores are saved by default under `inference_results/llama/`, using the input
-filename. Pass `--output` to choose another result file. Existing vision-model
-inference artifacts are under `inference_results/vit/`. Run the same command on
-the vanilla Llama JSONL file. MAUVE uses CPU by default; pass `--mauve-device 0`
-to use CUDA.
 
 ## Development
 
 **Formatting and Linting**
 To format the code, run
+
 ```sh
 uv run ruff format
 ```
 
 **Testing**
 To test the code, run
+
 ```sh
 uv run pytest -v
 ```
