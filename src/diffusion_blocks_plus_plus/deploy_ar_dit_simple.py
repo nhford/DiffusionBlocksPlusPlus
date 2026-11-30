@@ -211,6 +211,7 @@ def evaluate_model(
     test_config: LlamaTestConfig,
 ):
     """Predict every token in a dataset using NTP and return the accuracy."""
+    model.disable_offloading = test_config.disable_offloading
     model.set_primary_device(device)
 
     # We know the dataset has a length
@@ -338,6 +339,7 @@ def generate_and_score(
     torch.manual_seed(test_config.seed)
     if device.type == "cuda":
         torch.cuda.manual_seed_all(test_config.seed)
+    model.disable_offloading = test_config.disable_offloading
     model.set_primary_device(device)
     model.eval()
 

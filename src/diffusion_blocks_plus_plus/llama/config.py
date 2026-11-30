@@ -78,6 +78,7 @@ class LlamaTestConfig:
     mauve_device: int = -1
     mauve_max_text_length: int = 1024
     mauve_scaling_factor: float = 0.2
+    disable_offloading: bool = False
 
 
 @dataclass
