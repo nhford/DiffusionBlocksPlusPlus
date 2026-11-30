@@ -1,4 +1,5 @@
 import argparse
+import json
 import math
 from dataclasses import asdict
 from datetime import datetime
@@ -7,6 +8,7 @@ from pathlib import Path
 import pandas
 import torch
 import torch.nn.functional as F
+from transformers import AutoTokenizer
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import LambdaLR, LRScheduler
 from torch.utils.data import DataLoader
@@ -31,10 +33,12 @@ from .llama.data import (
     load_data,
     prepare_training_batch,
 )
+from .llama.decoding import generate
 from .llama.model import LlamaDiTForCausalLM
 from .llama.noise_level_manager import NoiseLevelDistribution
 from .llama.samplers import sample
 from .llama.vram_tracker import MemoryTracker
+from .mauve_eval import score_file
 
 
 def train_block(
@@ -317,6 +321,132 @@ def evaluate_model(
         wandb.summary["eval/acc"] = num_correct / num_examples
 
 
+@torch.no_grad()
+def generate_and_score(
+    model,
+    dataloader: DataLoader,
+    tokenizer,
+    device: torch.device,
+    noise_schedule: NoiseLevelDistribution,
+    test_config: LlamaTestConfig,
+    *,
+    output_path: Path,
+    num_prompts: int,
+    num_generations: int,
+    prompt_tokens: int,
+    reference_tokens: int,
+    generation_tokens: int,
+    seed: int,
+    mauve_device: int,
+    mauve_max_text_length: int,
+    mauve_scaling_factor: float,
+    mauve_output: Path | None = None,
+) -> None:
+    """Generate continuations from held-out prefixes, save JSONL, and score it."""
+    if test_config.bd3_lm_block_size != 1:
+        raise ValueError(
+            "The current Llama decoder generates one token at a time; "
+            "use a checkpoint/config with bd3_lm_block_size=1."
+        )
+    if min(
+        num_prompts,
+        num_generations,
+        prompt_tokens,
+        reference_tokens,
+        generation_tokens,
+    ) < 1:
+        raise ValueError("Prompt, generation, and token counts must be positive")
+
+    torch.manual_seed(seed)
+    if device.type == "cuda":
+        torch.cuda.manual_seed_all(seed)
+    model.set_primary_device(device)
+    model.eval()
+
+    required_tokens = prompt_tokens + reference_tokens
+    records = []
+    # Keep the expanded generation batch small: each prompt is repeated once
+    # per requested continuation, and decoding reruns the model per new token.
+    prompt_batch_size = 8
+    pad_token_id = tokenizer.pad_token_id
+    if pad_token_id is None:
+        pad_token_id = tokenizer.eos_token_id
+
+    for batch in tqdm(dataloader, desc="Generating"):
+        input_ids = batch["input_ids"]
+        attention_mask = batch["attention_mask"]
+        eligible = attention_mask.sum(dim=1) >= required_tokens
+        input_ids = input_ids[eligible]
+        if not len(input_ids):
+            continue
+
+        for start in range(0, len(input_ids), prompt_batch_size):
+            if len(records) >= num_prompts:
+                break
+            selected = input_ids[start : start + prompt_batch_size]
+            selected = selected[: num_prompts - len(records)]
+            prompt_ids = selected[:, :prompt_tokens]
+            reference_ids = selected[:, prompt_tokens:required_tokens]
+            prompt_ids_device = prompt_ids.to(device)
+            prompt_mask = torch.ones_like(prompt_ids_device)
+            expanded_ids = prompt_ids_device.repeat_interleave(num_generations, dim=0)
+            expanded_mask = prompt_mask.repeat_interleave(num_generations, dim=0)
+            generated = generate(
+                model,
+                expanded_ids,
+                expanded_mask,
+                noise_schedule,
+                max_new_tokens=generation_tokens,
+                num_steps=test_config.eval_num_steps,
+                sampler=test_config.sampler,
+                eos_token_id=tokenizer.eos_token_id,
+                pad_token_id=pad_token_id,
+            )
+
+            for row_idx, (prompt, reference) in enumerate(
+                zip(prompt_ids, reference_ids, strict=True)
+            ):
+                continuations = generated[
+                    row_idx * num_generations : (row_idx + 1) * num_generations,
+                    prompt_tokens :,
+                ]
+                records.append(
+                    {
+                        "prompt": tokenizer.decode(
+                            prompt.tolist(), skip_special_tokens=True
+                        ),
+                        "reference": tokenizer.decode(
+                            reference.tolist(), skip_special_tokens=True
+                        ),
+                        "generations": [
+                            tokenizer.decode(ids.tolist(), skip_special_tokens=True)
+                            for ids in continuations
+                        ],
+                    }
+                )
+        if len(records) >= num_prompts:
+            break
+
+    if not records:
+        raise ValueError(
+            f"No test examples contain {required_tokens} valid tokens; "
+            "reduce --prompt-len or --ref-len."
+        )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", encoding="utf-8") as output_file:
+        for record in records:
+            output_file.write(json.dumps(record, ensure_ascii=False) + "\n")
+    print(f"Saved {len(records)} prompt records to {output_path}")
+    score_file(
+        output_path,
+        mauve_output,
+        mauve_device=mauve_device,
+        mauve_max_text_length=mauve_max_text_length,
+        mauve_scaling_factor=mauve_scaling_factor,
+    )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(prog="deploy_ar_dit_simple.py")
 
@@ -327,11 +457,22 @@ if __name__ == "__main__":
     parser.add_argument("-c", "--config")
     parser.add_argument("--wandb-name")
     parser.add_argument("-n", "--name")
+    parser.add_argument("--n-prompts", type=int, default=1000)
+    parser.add_argument("--n-generations", type=int, default=5)
+    parser.add_argument("--prompt-len", type=int, default=32)
+    parser.add_argument("--ref-len", type=int, default=50)
+    parser.add_argument("--gen-len", type=int, default=50)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--mauve-output", type=Path)
+    parser.add_argument("--mauve-device", type=int, default=-1)
+    parser.add_argument("--mauve-max-len", type=int, default=1024)
+    parser.add_argument("--mauve-scale", type=float, default=0.2)
 
     args = parser.parse_args()
 
-    if args.action not in ["train", "evaluate"]:
-        raise ValueError("Must choose train or evaluate")
+    if args.action not in ["train", "evaluate", "test"]:
+        raise ValueError("Must choose train, evaluate, or test")
     action = args.action
 
     if args.name is not None:
@@ -353,21 +494,28 @@ if __name__ == "__main__":
     if args.log_path is not None:
         metrics_save_path = Path(args.log_path)
 
-    if action == "evaluate" and checkpoint_load_path is None:
-        raise ValueError("Must provide model for evaluation")
+    if action in ["evaluate", "test"] and checkpoint_load_path is None:
+        raise ValueError("Must provide model for evaluation or testing")
 
     run_config = LlamaDiTRunConfig()
     if args.config is not None:
         run_config = load_config(args.config)
+    elif action == "test" and checkpoint_load_path is not None:
+        checkpoint_config = Path(checkpoint_load_path).parent / "config.yaml"
+        if checkpoint_config.exists():
+            run_config = load_config(checkpoint_config)
 
-    wandb.init(
-        project="dblocks-tinystories",
-        job_type=action,
-        name=args.wandb_name if args.wandb_name is not None else args.name,
-        config=asdict(run_config),
+    if action in ["train", "evaluate"]:
+        wandb.init(
+            project="dblocks-tinystories",
+            job_type=action,
+            name=args.wandb_name if args.wandb_name is not None else args.name,
+            config=asdict(run_config),
+        )
+
+    train_dataloader, test_dataloader = load_data(
+        run_config.data_config, load_train=action != "test"
     )
-
-    train_dataloader, test_dataloader = load_data(run_config.data_config)
 
     noise_schedule = NoiseLevelDistribution(**asdict(run_config.noise_config))
 
@@ -385,6 +533,7 @@ if __name__ == "__main__":
     if action == "train":
         if run_config.train_config is None:
             raise ValueError("train_config must not be none when training")
+        assert train_dataloader is not None
         results_dict = train_model(
             model=model,
             dataloader=train_dataloader,
@@ -413,4 +562,44 @@ if __name__ == "__main__":
             test_config=run_config.test_config,
         )
 
-    wandb.finish()
+    if action == "test":
+        if run_config.test_config is None:
+            raise ValueError("test_config must not be none when testing")
+        if (
+            run_config.train_config is not None
+            and run_config.train_config.bd3_lm_block_size != 1
+        ):
+            raise ValueError(
+                "The current Llama decoder generates one token at a time; "
+                "use a checkpoint trained with bd3_lm_block_size=1."
+            )
+        tokenizer = AutoTokenizer.from_pretrained(
+            run_config.data_config.tokenizer_config.name
+        )
+        tokenizer.padding_side = run_config.data_config.tokenizer_config.padding_side
+        output_path = args.output or (
+            Path("inference_results/llama")
+            / f"{Path(checkpoint_load_path).parent.name}-generations.jsonl"
+        )
+        generate_and_score(
+            model,
+            test_dataloader,
+            tokenizer,
+            device,
+            noise_schedule,
+            run_config.test_config,
+            output_path=output_path,
+            num_prompts=args.n_prompts,
+            num_generations=args.n_generations,
+            prompt_tokens=args.prompt_len,
+            reference_tokens=args.ref_len,
+            generation_tokens=args.gen_len,
+            seed=args.seed,
+            mauve_device=args.mauve_device,
+            mauve_max_text_length=args.mauve_max_len,
+            mauve_scaling_factor=args.mauve_scale,
+            mauve_output=args.mauve_output,
+        )
+
+    if action in ["train", "evaluate"]:
+        wandb.finish()

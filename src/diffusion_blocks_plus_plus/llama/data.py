@@ -68,7 +68,7 @@ def build_lambdas(
     raise ValueError(f"Unknown lambda conditioning mode: {mode}")
 
 
-def load_data(data_config: LlamaDataConfig):
+def load_data(data_config: LlamaDataConfig, *, load_train: bool = True):
     tokenizer = AutoTokenizer.from_pretrained(data_config.tokenizer_config.name)
     assert isinstance(tokenizer, LlamaTokenizerFast)
     tokenizer.padding_side = data_config.tokenizer_config.padding_side
@@ -118,8 +118,10 @@ def load_data(data_config: LlamaDataConfig):
             batch_size=batch_size,
         )
 
-    train_dataloader = load_split(
-        "train", data_config.num_examples_train, data_config.batch_size_train
+    train_dataloader = (
+        load_split("train", data_config.num_examples_train, data_config.batch_size_train)
+        if load_train
+        else None
     )
     test_dataloader = load_split(
         "validation", data_config.num_examples_test, data_config.batch_size_test
