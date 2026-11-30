@@ -8,3 +8,4 @@ uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablat
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-per-token.yaml -n ablation-per-token
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-no-timestep.yaml -n ablation-no-timestep
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-train-embedding-all-blocks.yaml -n ablation-train-embedding-all-blocks
+uv run -m diffusion_blocks_plus_plus.deploy_llama train -c configs/ablation-non-dit.yaml -n ablation-train-non-dit
