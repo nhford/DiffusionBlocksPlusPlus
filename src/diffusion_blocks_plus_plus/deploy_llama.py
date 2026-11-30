@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas
 import torch
-import torch.nn.functional as F
+from liger_kernel.transformers import apply_liger_kernel_to_llama
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import LambdaLR
 from torch.utils.data import DataLoader
@@ -48,12 +48,13 @@ def train_model(
             token_ids = batch["input_ids"].to(device)
             masked_positions = batch["attention_mask"].to(device)
 
-            logits = model(input_ids=token_ids, attention_mask=masked_positions).logits
-            target_mask = masked_positions[:, 1:]
-            loss = F.cross_entropy(
-                logits[:, :-1].permute(0, 2, 1), token_ids[:, 1:], reduction="none"
-            )
-            loss = (loss * target_mask).sum() / target_mask.sum()
+            # Ignore padded targets. HF shifts the labels internally, and the
+            # Liger-patched forward fuses the lm_head with the cross entropy so
+            # the full logits tensor is never materialized.
+            labels = token_ids.masked_fill(masked_positions == 0, -100)
+            loss = model(
+                input_ids=token_ids, attention_mask=masked_positions, labels=labels
+            ).loss
             loss.backward()
 
             current_lr = optimizer.param_groups[0]["lr"]
@@ -172,6 +173,17 @@ if __name__ == "__main__":
     train_dataloader, test_dataloader = load_data(run_config.data_config)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    # Patch HF Llama (RMSNorm, RoPE, SwiGLU, fused linear cross entropy)
+    # before the model is instantiated. Liger's kernels require a GPU.
+    if device.type == "cuda":
+        apply_liger_kernel_to_llama(
+            rope=True,
+            rms_norm=True,
+            swiglu=True,
+            cross_entropy=False,
+            fused_linear_cross_entropy=True,
+        )
 
     if checkpoint_load_path is None:
         model = LlamaForCausalLM(run_config.model_config)
