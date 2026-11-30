@@ -1,0 +1,16 @@
+# Ablation: non-DiT llama
+data_config:
+  sequence_length: 256
+  num_examples_train: 100000
+  batch_size_train: 128
+  num_examples_test: 1000
+  batch_size_test: 256
+model_config:
+  num_hidden_layers: 3 # 12 / 4 = 3
+  num_blocks: 1
+train_config:
+  num_epochs: 4
+  warmup_steps: 100
+test_config:
+  eval_num_steps: 4
+  sampler: dpmpp_2m
