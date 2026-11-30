@@ -1,4 +1,5 @@
 import torch
+from tqdm import tqdm
 from transformers.modeling_outputs import CausalLMOutputWithPast
 
 from .attention_masks import build_decoding_attention_mask, mask_to_pos
@@ -211,7 +212,7 @@ def generate(
         input_ids.shape[0], dtype=torch.bool, device=input_ids.device
     )
 
-    for start in range(0, max_new_tokens, block_size):
+    for start in tqdm(range(0, max_new_tokens, block_size), "Block"):
         block_length = min(block_size, max_new_tokens - start)
         active = ~finished
         needs_padding = eos_token_id is not None and bool(finished.any())

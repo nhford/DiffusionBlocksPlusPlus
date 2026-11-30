@@ -343,8 +343,6 @@ def generate_and_score(
 
     required_tokens = test_config.prompt_tokens + test_config.reference_tokens
     records = []
-    # Each prompt is repeated per continuation; keep this batch small for memory.
-    prompt_batch_size = 8
     pad_token_id = tokenizer.pad_token_id
     if pad_token_id is None:
         pad_token_id = tokenizer.eos_token_id
@@ -356,57 +354,52 @@ def generate_and_score(
         input_ids = input_ids[eligible]
         if not len(input_ids):
             continue
+        input_ids = input_ids[: test_config.num_prompts - len(records)]
+        prompt_ids = input_ids[:, : test_config.prompt_tokens]
+        reference_ids = input_ids[:, test_config.prompt_tokens : required_tokens]
+        prompt_ids_device = prompt_ids.to(device)
+        prompt_mask = torch.ones_like(prompt_ids_device)
+        expanded_ids = prompt_ids_device.repeat_interleave(
+            test_config.num_generations, dim=0
+        )
+        expanded_mask = prompt_mask.repeat_interleave(
+            test_config.num_generations, dim=0
+        )
+        generated = generate(
+            model,
+            expanded_ids,
+            expanded_mask,
+            noise_schedule,
+            max_new_tokens=test_config.generation_tokens,
+            block_size=test_config.bd3_lm_block_size,
+            num_steps=test_config.eval_num_steps,
+            sampler=test_config.sampler,
+            eos_token_id=tokenizer.eos_token_id,
+            pad_token_id=pad_token_id,
+        )
 
-        for start in range(0, len(input_ids), prompt_batch_size):
-            if len(records) >= test_config.num_prompts:
-                break
-            selected = input_ids[start : start + prompt_batch_size]
-            selected = selected[: test_config.num_prompts - len(records)]
-            prompt_ids = selected[:, : test_config.prompt_tokens]
-            reference_ids = selected[:, test_config.prompt_tokens : required_tokens]
-            prompt_ids_device = prompt_ids.to(device)
-            prompt_mask = torch.ones_like(prompt_ids_device)
-            expanded_ids = prompt_ids_device.repeat_interleave(
-                test_config.num_generations, dim=0
+        for row_idx, (prompt, reference) in enumerate(
+            zip(prompt_ids, reference_ids, strict=True)
+        ):
+            continuations = generated[
+                row_idx * test_config.num_generations : (row_idx + 1)
+                * test_config.num_generations,
+                test_config.prompt_tokens :,
+            ]
+            records.append(
+                {
+                    "prompt": tokenizer.decode(
+                        prompt.tolist(), skip_special_tokens=True
+                    ),
+                    "reference": tokenizer.decode(
+                        reference.tolist(), skip_special_tokens=True
+                    ),
+                    "generations": [
+                        tokenizer.decode(ids.tolist(), skip_special_tokens=True)
+                        for ids in continuations
+                    ],
+                }
             )
-            expanded_mask = prompt_mask.repeat_interleave(
-                test_config.num_generations, dim=0
-            )
-            generated = generate(
-                model,
-                expanded_ids,
-                expanded_mask,
-                noise_schedule,
-                max_new_tokens=test_config.generation_tokens,
-                block_size=test_config.bd3_lm_block_size,
-                num_steps=test_config.eval_num_steps,
-                sampler=test_config.sampler,
-                eos_token_id=tokenizer.eos_token_id,
-                pad_token_id=pad_token_id,
-            )
-
-            for row_idx, (prompt, reference) in enumerate(
-                zip(prompt_ids, reference_ids, strict=True)
-            ):
-                continuations = generated[
-                    row_idx * test_config.num_generations : (row_idx + 1)
-                    * test_config.num_generations,
-                    test_config.prompt_tokens :,
-                ]
-                records.append(
-                    {
-                        "prompt": tokenizer.decode(
-                            prompt.tolist(), skip_special_tokens=True
-                        ),
-                        "reference": tokenizer.decode(
-                            reference.tolist(), skip_special_tokens=True
-                        ),
-                        "generations": [
-                            tokenizer.decode(ids.tolist(), skip_special_tokens=True)
-                            for ids in continuations
-                        ],
-                    }
-                )
         if len(records) >= test_config.num_prompts:
             break
 
