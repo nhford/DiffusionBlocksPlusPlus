@@ -57,7 +57,16 @@ noise_config:
 test_config:
   bd3_lm_block_size: 1
   eval_num_steps: 4
+  generation_tokens: 50
+  mauve_device: -1
+  mauve_max_text_length: 1024
+  mauve_scaling_factor: 0.2
+  num_generations: 5
+  num_prompts: 1000
+  prompt_tokens: 32
+  reference_tokens: 50
   sampler: karras_euler
+  seed: 0
 train_config:
   bd3_lm_block_size: 1
   learning_rate: 0.0003

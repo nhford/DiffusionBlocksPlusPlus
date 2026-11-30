@@ -1,4 +1,5 @@
 import argparse
+import json
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -9,6 +10,7 @@ from torch.optim import AdamW
 from torch.optim.lr_scheduler import LambdaLR, LRScheduler
 from torch.utils.data import DataLoader
 from tqdm import tqdm
+from transformers import AutoTokenizer
 from transformers.modeling_outputs import CausalLMOutputWithPast
 
 import wandb
@@ -29,10 +31,12 @@ from .llama.data import (
     load_data,
     prepare_training_batch,
 )
+from .llama.decoding import generate
 from .llama.model import LlamaDiTForCausalLM
 from .llama.noise_level_manager import NoiseLevelDistribution
 from .llama.samplers import sample
 from .llama.vram_tracker import MemoryTracker
+from .mauve_eval import score_file
 
 
 def train_block(
@@ -205,6 +209,7 @@ def evaluate_model(
     test_config: LlamaTestConfig,
 ):
     """Predict every token in a dataset using NTP and return the accuracy."""
+    model.disable_offloading = test_config.disable_offloading
     model.set_primary_device(device)
 
     # We know the dataset has a length
@@ -315,6 +320,119 @@ def evaluate_model(
         wandb.summary["eval/acc"] = num_correct / num_examples
 
 
+@torch.no_grad()
+def generate_and_score(
+    model,
+    dataloader: DataLoader,
+    tokenizer,
+    device: torch.device,
+    noise_schedule: NoiseLevelDistribution,
+    test_config: LlamaTestConfig,
+    *,
+    output_path: Path,
+    mauve_output: Path | None = None,
+) -> None:
+    """Generate continuations from held-out prefixes, save JSONL, and score it."""
+
+    torch.manual_seed(test_config.seed)
+    if device.type == "cuda":
+        torch.cuda.manual_seed_all(test_config.seed)
+    model.disable_offloading = test_config.disable_offloading
+    model.set_primary_device(device)
+    model.eval()
+
+    required_tokens = test_config.prompt_tokens + test_config.reference_tokens
+    records = []
+    pad_token_id = tokenizer.pad_token_id
+    if pad_token_id is None:
+        pad_token_id = tokenizer.eos_token_id
+
+    for batch in tqdm(dataloader, desc="Generating"):
+        input_ids = batch["input_ids"]
+        attention_mask = batch["attention_mask"]
+        eligible = attention_mask.sum(dim=1) >= required_tokens
+        input_ids = input_ids[eligible]
+        if not len(input_ids):
+            continue
+        input_ids = input_ids[: test_config.num_prompts - len(records)]
+        prompt_ids = input_ids[:, : test_config.prompt_tokens]
+        reference_ids = input_ids[:, test_config.prompt_tokens : required_tokens]
+        prompt_ids_device = prompt_ids.to(device)
+        prompt_mask = torch.ones_like(prompt_ids_device)
+        expanded_ids = prompt_ids_device.repeat_interleave(
+            test_config.num_generations, dim=0
+        )
+        expanded_mask = prompt_mask.repeat_interleave(
+            test_config.num_generations, dim=0
+        )
+        generated = generate(
+            model,
+            expanded_ids,
+            expanded_mask,
+            noise_schedule,
+            max_new_tokens=test_config.generation_tokens,
+            block_size=test_config.bd3_lm_block_size,
+            num_steps=test_config.eval_num_steps,
+            sampler=test_config.sampler,
+            temperature=test_config.temperature,
+            eos_token_id=tokenizer.eos_token_id,
+            pad_token_id=pad_token_id,
+        )
+
+        for row_idx, (prompt, reference) in enumerate(
+            zip(prompt_ids, reference_ids, strict=True)
+        ):
+            continuations = generated[
+                row_idx * test_config.num_generations : (row_idx + 1)
+                * test_config.num_generations,
+                test_config.prompt_tokens :,
+            ]
+            records.append(
+                {
+                    "prompt": tokenizer.decode(
+                        prompt.tolist(), skip_special_tokens=True
+                    ),
+                    "reference": tokenizer.decode(
+                        reference.tolist(), skip_special_tokens=True
+                    ),
+                    "generations": [
+                        tokenizer.decode(ids.tolist(), skip_special_tokens=True)
+                        for ids in continuations
+                    ],
+                }
+            )
+        if len(records) >= test_config.num_prompts:
+            break
+
+    if not records:
+        raise ValueError(
+            f"No test examples contain {required_tokens} valid tokens; "
+            "reduce test_config.prompt_tokens or test_config.reference_tokens."
+        )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", encoding="utf-8") as output_file:
+        for record in records:
+            output_file.write(json.dumps(record, ensure_ascii=False) + "\n")
+    print(f"Saved {len(records)} prompt records to {output_path}")
+    result = score_file(
+        output_path,
+        mauve_output,
+        mauve_device=test_config.mauve_device,
+        mauve_max_text_length=test_config.mauve_max_text_length,
+        mauve_scaling_factor=test_config.mauve_scaling_factor,
+    )
+    if wandb.run is not None:
+        metrics = {
+            "test/mauve": result["mauve"],
+            "test/frontier_integral": result["frontier_integral"],
+            "test/reference_examples": result["reference_examples"],
+            "test/generation_examples": result["generation_examples"],
+        }
+        wandb.log(metrics)
+        wandb.summary.update(metrics)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(prog="deploy_ar_dit_simple.py")
 
@@ -325,11 +443,13 @@ if __name__ == "__main__":
     parser.add_argument("-c", "--config")
     parser.add_argument("--wandb-name")
     parser.add_argument("-n", "--name")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--mauve-output", type=Path)
 
     args = parser.parse_args()
 
-    if args.action not in ["train", "evaluate"]:
-        raise ValueError("Must choose train or evaluate")
+    if args.action not in ["train", "evaluate", "test"]:
+        raise ValueError("Must choose train, evaluate, or test")
     action = args.action
 
     if args.name is not None:
@@ -351,21 +471,29 @@ if __name__ == "__main__":
     if args.log_path is not None:
         metrics_save_path = Path(args.log_path)
 
-    if action == "evaluate" and checkpoint_load_path is None:
-        raise ValueError("Must provide model for evaluation")
+    if action in ["evaluate", "test"] and checkpoint_load_path is None:
+        raise ValueError("Must provide model for evaluation or testing")
 
     run_config = LlamaDiTRunConfig()
     if args.config is not None:
         run_config = load_config(args.config)
+    elif action == "test" and checkpoint_load_path is not None:
+        checkpoint_config = Path(checkpoint_load_path).parent / "config.yaml"
+        if checkpoint_config.exists():
+            run_config = load_config(checkpoint_config)
 
-    wandb.init(
-        project="dblocks-tinystories",
-        job_type=action,
-        name=args.wandb_name if args.wandb_name is not None else args.name,
-        config=asdict(run_config),
+    if action in {"train", "evaluate", "test"}:
+        config = asdict(run_config)
+        wandb.init(
+            project="dblocks-tinystories",
+            job_type=action,
+            name=args.wandb_name or args.name,
+            config=config,
+        )
+
+    train_dataloader, test_dataloader = load_data(
+        run_config.data_config, load_train=action != "test"
     )
-
-    train_dataloader, test_dataloader = load_data(run_config.data_config)
 
     noise_schedule = NoiseLevelDistribution(**asdict(run_config.noise_config))
 
@@ -383,6 +511,7 @@ if __name__ == "__main__":
     if action == "train":
         if run_config.train_config is None:
             raise ValueError("train_config must not be none when training")
+        assert train_dataloader is not None
         results_dict = train_model(
             model=model,
             dataloader=train_dataloader,
@@ -411,4 +540,33 @@ if __name__ == "__main__":
             test_config=run_config.test_config,
         )
 
-    wandb.finish()
+    if action == "test":
+        if run_config.test_config is None:
+            raise ValueError("test_config must not be none when testing")
+        if (
+            run_config.train_config is not None
+            and run_config.train_config.bd3_lm_block_size
+            != run_config.test_config.bd3_lm_block_size
+        ):
+            raise ValueError("Training and test block sizes must match")
+        tokenizer = AutoTokenizer.from_pretrained(
+            run_config.data_config.tokenizer_config.name
+        )
+        tokenizer.padding_side = run_config.data_config.tokenizer_config.padding_side
+        output_path = args.output or (
+            Path("inference_results/llama")
+            / f"{Path(checkpoint_load_path).parent.name}-generations.jsonl"
+        )
+        generate_and_score(
+            model,
+            test_dataloader,
+            tokenizer,
+            device,
+            noise_schedule,
+            run_config.test_config,
+            output_path=output_path,
+            mauve_output=args.mauve_output,
+        )
+
+    if action in ["train", "evaluate", "test"]:
+        wandb.finish()

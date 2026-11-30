@@ -111,31 +111,35 @@ uv run main.py test cifar100 --model_type dblock \
 
 ## Llama generation quality
 
-The scorer uses the paper's MAUVE scaling factor (0.2) and 1,024-token text
-limit by default. For a paper-matched cohort, save 1,000 JSONL records, one per
-prompt, each with a `reference` and five 50-token continuations in
-`generations`. Extra fields such as `prompt` are allowed. Both models should
-use the same prompts and references.
+Run autoregressive generation and MAUVE scoring together with `test`:
+
+```bash
+uv run python -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test \
+    --load-ckpt path/to/checkpoint \
+    --config path/to/config.yaml
+```
+
+The command defaults to 1,000 held-out prompts, five 50-token generations per
+prompt, and a 50-token reference continuation. Generation and MAUVE settings
+are in `test_config` in the YAML config. `--output` and `--mauve-output` can
+override the output paths for a run. MAUVE uses GPT-2 Large features, automatic
+buckets, and seed 25 by default; generation uses seed 0.
+
+Change `num_prompts`, `num_generations`, `prompt_tokens`, `reference_tokens`,
+`generation_tokens`, `seed`, `mauve_device`, `mauve_max_text_length`, and
+`mauve_scaling_factor` under `test_config` to adjust the experiment.
+
+Generation uses the checkpoint's configured `bd3_lm_block_size`, denoising one
+block at a time. Prompt lengths must be divisible by the block size; the default
+32-token prompt aligns with common block sizes such as 1, 8, and 16.
+
+To score generations produced elsewhere, save JSONL records with a `reference`
+and either `generation` or a list of `generations`, then run:
 
 ```bash
 uv run python -m diffusion_blocks_plus_plus.mauve_eval \
-    --input results/dblock-generations.jsonl
+    -i inference_results/llama/vanilla-generations.jsonl
 ```
-
-Each line should look like:
-
-```json
-{
-  "prompt": "Once upon a time",
-  "reference": "...human text...",
-  "generations": ["...completion 1...", "...completion 2...", "...completion 3...", "...completion 4...", "...completion 5..."]
-}
-```
-
-One `generation` string per record is also accepted for smaller runs. Scores
-are saved by default under `inference_results/llama/`; pass `--output` to
-choose another result file. The existing inference artifacts are under
-`inference_results/vit/`.
 
 ## Development
 

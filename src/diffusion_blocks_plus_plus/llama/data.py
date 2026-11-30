@@ -38,9 +38,17 @@ def predictable_dataset(num_samples, sequence_len):
 
 
 def build_lambdas(
-    inputs_embeds: torch.Tensor, lam: torch.Tensor | float, mode: str
+    inputs_embeds: torch.Tensor,
+    lam: torch.Tensor | float,
+    mode: str,
+    *,
+    clean_length: int | None = None,
 ) -> torch.Tensor:
-    """Condition concatenated [clean, noisy] tokens on log-SNR (lambda)."""
+    """Condition concatenated [clean, noisy] tokens on log-SNR (lambda).
+
+    Training uses equally sized halves by default. Decoding can supply the
+    clean context length when denoising fewer tokens than the prompt contains.
+    """
     batch_size, sequence_length = inputs_embeds.shape[:2]
     lambdas = (
         torch.as_tensor(lam, device=inputs_embeds.device, dtype=inputs_embeds.dtype)
@@ -50,12 +58,17 @@ def build_lambdas(
     if mode == "uniform":
         return lambdas
     if mode == "per-token":
-        clean = inputs_embeds.new_zeros((batch_size, sequence_length // 2))
-        return torch.cat([clean, lambdas.expand_as(clean)], dim=1)
+        if clean_length is None:
+            clean_length = sequence_length // 2
+        if not 0 <= clean_length <= sequence_length:
+            raise ValueError("clean_length must be between 0 and sequence length")
+        clean = inputs_embeds.new_zeros((batch_size, clean_length))
+        noisy = lambdas.expand(batch_size, sequence_length - clean_length)
+        return torch.cat([clean, noisy], dim=1)
     raise ValueError(f"Unknown lambda conditioning mode: {mode}")
 
 
-def load_data(data_config: LlamaDataConfig):
+def load_data(data_config: LlamaDataConfig, *, load_train: bool = True):
     tokenizer = AutoTokenizer.from_pretrained(data_config.tokenizer_config.name)
     assert isinstance(tokenizer, LlamaTokenizerFast)
     tokenizer.padding_side = data_config.tokenizer_config.padding_side
@@ -105,8 +118,12 @@ def load_data(data_config: LlamaDataConfig):
             batch_size=batch_size,
         )
 
-    train_dataloader = load_split(
-        "train", data_config.num_examples_train, data_config.batch_size_train
+    train_dataloader = (
+        load_split(
+            "train", data_config.num_examples_train, data_config.batch_size_train
+        )
+        if load_train
+        else None
     )
     test_dataloader = load_split(
         "validation", data_config.num_examples_test, data_config.batch_size_test

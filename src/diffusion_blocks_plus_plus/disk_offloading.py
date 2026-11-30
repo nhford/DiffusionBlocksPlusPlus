@@ -50,3 +50,12 @@ def map_to_file(model: PreTrainedModel, path: str | PathLike) -> int:
     model.load_state_dict(state_dict, assign=True)
 
     return total_size
+
+
+@torch.no_grad
+def unmap_from_file(model: PreTrainedModel) -> None:
+    """Replace file-backed parameters/buffers with ordinary in-memory copies."""
+    state_dict = model.state_dict(keep_vars=True)
+    for name, state in state_dict.items():
+        state_dict[name] = state.detach().clone()
+    model.load_state_dict(state_dict, assign=True)

@@ -42,6 +42,7 @@ from transformers.modeling_outputs import (
     BaseModelOutputWithPast,
     CausalLMOutputWithPast,
 )
+from transformers.modeling_utils import PreTrainedModel
 from transformers.models.llama.modeling_llama import (
     KwargsForCausalLM,
     LlamaAttention,
@@ -50,7 +51,7 @@ from transformers.models.llama.modeling_llama import (
     LlamaRotaryEmbedding,
 )
 
-from diffusion_blocks_plus_plus.disk_offloading import map_to_file
+from diffusion_blocks_plus_plus.disk_offloading import map_to_file, unmap_from_file
 
 from .noise_level_manager import NoiseLevelDistribution
 
@@ -808,9 +809,28 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
             self.blocks.append(block)
 
         self.is_mapped = [True] * self.num_blocks
+        self._disable_offloading = False
         self.primary_device = torch.device("cpu")
 
         self.post_init()
+
+    @property
+    def disable_offloading(self) -> bool:
+        return self._disable_offloading
+
+    @disable_offloading.setter
+    def disable_offloading(self, value: bool):
+        """Disabling offloading unmaps every block: all weights become
+        ordinary in-memory tensors on the primary device."""
+        self._disable_offloading = value
+        if not value:
+            return
+        for block_idx, block in enumerate(self.blocks):
+            assert isinstance(block, PreTrainedModel)
+            if self.is_mapped[block_idx]:
+                unmap_from_file(block)
+                self.is_mapped[block_idx] = False
+            block.to(self.primary_device)
 
     def block_parameters(self, block_idx: int, include_embedding: bool):
         """Get the trainable parameters for a particular block.
@@ -837,6 +857,8 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
     def set_loaded_block(self, block_idx: int):
         if not 0 <= block_idx < self.num_blocks:
             raise ValueError(f"Invalid block index: {block_idx=}, {self.num_blocks=}")
+        if self.disable_offloading:
+            return
 
         for mapping_block_idx, block in enumerate(self.blocks):
             if mapping_block_idx == block_idx:
@@ -913,6 +935,7 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
         lam: torch.Tensor | None = None,
         block_idx: int | None = None,
         logits_to_keep: int | torch.Tensor = 0,
+        use_cache: bool | None = None,
         use_liger: bool = False,
         labels: torch.Tensor | None = None,
     ):
@@ -938,6 +961,7 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
             attention_mask=attention_mask,
             position_ids=position_ids,
             logits_to_keep=logits_to_keep,
+            use_cache=use_cache,
             use_liger=use_liger,
             labels=labels,
             **timestep_embedding,
