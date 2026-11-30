@@ -50,8 +50,10 @@ def score_file(
     print(f"References: {len(references)}")
     print(f"Generations: {len(generations)}")
 
-    output_path = Path(output_path) if output_path else (
-        LLAMA_RESULTS_DIR / f"{Path(input_path).stem}_mauve.json"
+    output_path = (
+        Path(output_path)
+        if output_path
+        else (LLAMA_RESULTS_DIR / f"{Path(input_path).stem}_mauve.json")
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     summary = {

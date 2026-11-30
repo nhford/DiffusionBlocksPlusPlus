@@ -119,7 +119,9 @@ def load_data(data_config: LlamaDataConfig, *, load_train: bool = True):
         )
 
     train_dataloader = (
-        load_split("train", data_config.num_examples_train, data_config.batch_size_train)
+        load_split(
+            "train", data_config.num_examples_train, data_config.batch_size_train
+        )
         if load_train
         else None
     )

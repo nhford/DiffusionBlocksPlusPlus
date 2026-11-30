@@ -96,8 +96,8 @@ def denoise_next_block(
     clean_embeddings = model.embed_input_ids(input_ids)
     batch_size = input_ids.shape[0]
 
-    noisy_mask = active_mask[:, None].expand(batch_size, block_length).to(
-        dtype=token_mask.dtype
+    noisy_mask = (
+        active_mask[:, None].expand(batch_size, block_length).to(dtype=token_mask.dtype)
     )
     combined_mask = torch.cat([token_mask, noisy_mask], dim=1)
     position_ids = mask_to_pos(combined_mask)
@@ -249,10 +249,7 @@ def generate(
             if needs_padding:
                 next_ids = next_ids.masked_fill(finished[:, None], pad_token_id)
             block_mask = (
-                active[:, None]
-                .expand_as(next_ids)
-                .to(dtype=current_mask.dtype)
-                .clone()
+                active[:, None].expand_as(next_ids).to(dtype=current_mask.dtype).clone()
             )
             if eos_token_id is not None:
                 for row in range(next_ids.shape[0]):

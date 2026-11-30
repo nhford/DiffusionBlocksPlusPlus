@@ -389,10 +389,9 @@ def generate_and_score(
                 zip(prompt_ids, reference_ids, strict=True)
             ):
                 continuations = generated[
-                    row_idx
-                    * test_config.num_generations : (row_idx + 1)
+                    row_idx * test_config.num_generations : (row_idx + 1)
                     * test_config.num_generations,
-                    test_config.prompt_tokens:,
+                    test_config.prompt_tokens :,
                 ]
                 records.append(
                     {

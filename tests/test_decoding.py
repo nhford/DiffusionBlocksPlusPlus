@@ -89,7 +89,9 @@ def test_block_generation_stops_when_all_rows_finish(monkeypatch):
 
 def test_block_generation_requires_padding_for_staggered_eos(monkeypatch):
     monkeypatch.setattr(
-        decoding, "denoise_next_block", lambda *args, **kwargs: torch.tensor([[7, 2], [8, 9]])
+        decoding,
+        "denoise_next_block",
+        lambda *args, **kwargs: torch.tensor([[7, 2], [8, 9]]),
     )
     prompt = torch.tensor([[1, 3], [1, 4]])
     with pytest.raises(ValueError, match="pad_token_id is required"):
