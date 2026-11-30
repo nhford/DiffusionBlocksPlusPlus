@@ -120,14 +120,14 @@ uv run python -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test \
 ```
 
 The command defaults to 1,000 held-out prompts, five 50-token generations per
-prompt, and a 50-token reference continuation. It writes the JSONL generations
-and MAUVE result under `inference_results/llama/`. Use `--n-prompts`,
-`--n-generations`, `--prompt-len`, `--ref-len`, `--gen-len`, `--output`, or
-`--mauve-output` to change those defaults. MAUVE options are `--mauve-device`,
-`--mauve-max-len`, and `--mauve-scale`.
-MAUVE uses GPT-2 Large features, scaling factor 0.2, text limit 1,024, automatic
-buckets, and seed 25 by default. Generation uses seed 0 by default; use the same
-`--seed` when comparing model runs.
+prompt, and a 50-token reference continuation. Generation and MAUVE settings
+are in `test_config` in the YAML config. `--output` and `--mauve-output` can
+override the output paths for a run. MAUVE uses GPT-2 Large features, automatic
+buckets, and seed 25 by default; generation uses seed 0.
+
+Change `num_prompts`, `num_generations`, `prompt_tokens`, `reference_tokens`,
+`generation_tokens`, `seed`, `mauve_device`, `mauve_max_text_length`, and
+`mauve_scaling_factor` under `test_config` to adjust the experiment.
 
 Generation uses the checkpoint's configured `bd3_lm_block_size`, denoising one
 block at a time. Prompt lengths must be divisible by the block size; the default

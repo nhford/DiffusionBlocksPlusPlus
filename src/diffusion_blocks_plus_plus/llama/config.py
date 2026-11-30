@@ -69,6 +69,15 @@ class LlamaTestConfig:
     eval_num_steps: int = 4
     sampler: str = "karras_euler"
     bd3_lm_block_size: int = 1
+    num_prompts: int = 1000
+    num_generations: int = 5
+    prompt_tokens: int = 32
+    reference_tokens: int = 50
+    generation_tokens: int = 50
+    seed: int = 0
+    mauve_device: int = -1
+    mauve_max_text_length: int = 1024
+    mauve_scaling_factor: float = 0.2
 
 
 @dataclass

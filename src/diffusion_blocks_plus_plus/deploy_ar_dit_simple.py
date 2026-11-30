@@ -331,37 +331,19 @@ def generate_and_score(
     test_config: LlamaTestConfig,
     *,
     output_path: Path,
-    num_prompts: int,
-    num_generations: int,
-    prompt_tokens: int,
-    reference_tokens: int,
-    generation_tokens: int,
-    seed: int,
-    mauve_device: int,
-    mauve_max_text_length: int,
-    mauve_scaling_factor: float,
     mauve_output: Path | None = None,
 ) -> None:
     """Generate continuations from held-out prefixes, save JSONL, and score it."""
-    if min(
-        num_prompts,
-        num_generations,
-        prompt_tokens,
-        reference_tokens,
-        generation_tokens,
-    ) < 1:
-        raise ValueError("Prompt, generation, and token counts must be positive")
 
-    torch.manual_seed(seed)
+    torch.manual_seed(test_config.seed)
     if device.type == "cuda":
-        torch.cuda.manual_seed_all(seed)
+        torch.cuda.manual_seed_all(test_config.seed)
     model.set_primary_device(device)
     model.eval()
 
-    required_tokens = prompt_tokens + reference_tokens
+    required_tokens = test_config.prompt_tokens + test_config.reference_tokens
     records = []
-    # Keep the expanded generation batch small: each prompt is repeated once
-    # per requested continuation, and decoding reruns the model per new token.
+    # Each prompt is repeated per continuation; keep this batch small for memory.
     prompt_batch_size = 8
     pad_token_id = tokenizer.pad_token_id
     if pad_token_id is None:
@@ -376,22 +358,26 @@ def generate_and_score(
             continue
 
         for start in range(0, len(input_ids), prompt_batch_size):
-            if len(records) >= num_prompts:
+            if len(records) >= test_config.num_prompts:
                 break
             selected = input_ids[start : start + prompt_batch_size]
-            selected = selected[: num_prompts - len(records)]
-            prompt_ids = selected[:, :prompt_tokens]
-            reference_ids = selected[:, prompt_tokens:required_tokens]
+            selected = selected[: test_config.num_prompts - len(records)]
+            prompt_ids = selected[:, : test_config.prompt_tokens]
+            reference_ids = selected[:, test_config.prompt_tokens : required_tokens]
             prompt_ids_device = prompt_ids.to(device)
             prompt_mask = torch.ones_like(prompt_ids_device)
-            expanded_ids = prompt_ids_device.repeat_interleave(num_generations, dim=0)
-            expanded_mask = prompt_mask.repeat_interleave(num_generations, dim=0)
+            expanded_ids = prompt_ids_device.repeat_interleave(
+                test_config.num_generations, dim=0
+            )
+            expanded_mask = prompt_mask.repeat_interleave(
+                test_config.num_generations, dim=0
+            )
             generated = generate(
                 model,
                 expanded_ids,
                 expanded_mask,
                 noise_schedule,
-                max_new_tokens=generation_tokens,
+                max_new_tokens=test_config.generation_tokens,
                 block_size=test_config.bd3_lm_block_size,
                 num_steps=test_config.eval_num_steps,
                 sampler=test_config.sampler,
@@ -403,8 +389,10 @@ def generate_and_score(
                 zip(prompt_ids, reference_ids, strict=True)
             ):
                 continuations = generated[
-                    row_idx * num_generations : (row_idx + 1) * num_generations,
-                    prompt_tokens :,
+                    row_idx
+                    * test_config.num_generations : (row_idx + 1)
+                    * test_config.num_generations,
+                    test_config.prompt_tokens:,
                 ]
                 records.append(
                     {
@@ -420,13 +408,13 @@ def generate_and_score(
                         ],
                     }
                 )
-        if len(records) >= num_prompts:
+        if len(records) >= test_config.num_prompts:
             break
 
     if not records:
         raise ValueError(
             f"No test examples contain {required_tokens} valid tokens; "
-            "reduce --prompt-len or --ref-len."
+            "reduce test_config.prompt_tokens or test_config.reference_tokens."
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -434,13 +422,22 @@ def generate_and_score(
         for record in records:
             output_file.write(json.dumps(record, ensure_ascii=False) + "\n")
     print(f"Saved {len(records)} prompt records to {output_path}")
-    score_file(
+    result = score_file(
         output_path,
         mauve_output,
-        mauve_device=mauve_device,
-        mauve_max_text_length=mauve_max_text_length,
-        mauve_scaling_factor=mauve_scaling_factor,
+        mauve_device=test_config.mauve_device,
+        mauve_max_text_length=test_config.mauve_max_text_length,
+        mauve_scaling_factor=test_config.mauve_scaling_factor,
     )
+    if wandb.run is not None:
+        metrics = {
+            "test/mauve": result["mauve"],
+            "test/frontier_integral": result["frontier_integral"],
+            "test/reference_examples": result["reference_examples"],
+            "test/generation_examples": result["generation_examples"],
+        }
+        wandb.log(metrics)
+        wandb.summary.update(metrics)
 
 
 if __name__ == "__main__":
@@ -453,17 +450,8 @@ if __name__ == "__main__":
     parser.add_argument("-c", "--config")
     parser.add_argument("--wandb-name")
     parser.add_argument("-n", "--name")
-    parser.add_argument("--n-prompts", type=int, default=1000)
-    parser.add_argument("--n-generations", type=int, default=5)
-    parser.add_argument("--prompt-len", type=int, default=32)
-    parser.add_argument("--ref-len", type=int, default=50)
-    parser.add_argument("--gen-len", type=int, default=50)
-    parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--mauve-output", type=Path)
-    parser.add_argument("--mauve-device", type=int, default=-1)
-    parser.add_argument("--mauve-max-len", type=int, default=1024)
-    parser.add_argument("--mauve-scale", type=float, default=0.2)
 
     args = parser.parse_args()
 
@@ -501,12 +489,13 @@ if __name__ == "__main__":
         if checkpoint_config.exists():
             run_config = load_config(checkpoint_config)
 
-    if action in ["train", "evaluate"]:
+    if action in {"train", "evaluate", "test"}:
+        config = asdict(run_config)
         wandb.init(
             project="dblocks-tinystories",
             job_type=action,
-            name=args.wandb_name if args.wandb_name is not None else args.name,
-            config=asdict(run_config),
+            name=args.wandb_name or args.name,
+            config=config,
         )
 
     train_dataloader, test_dataloader = load_data(
@@ -583,17 +572,8 @@ if __name__ == "__main__":
             noise_schedule,
             run_config.test_config,
             output_path=output_path,
-            num_prompts=args.n_prompts,
-            num_generations=args.n_generations,
-            prompt_tokens=args.prompt_len,
-            reference_tokens=args.ref_len,
-            generation_tokens=args.gen_len,
-            seed=args.seed,
-            mauve_device=args.mauve_device,
-            mauve_max_text_length=args.mauve_max_len,
-            mauve_scaling_factor=args.mauve_scale,
             mauve_output=args.mauve_output,
         )
 
-    if action in ["train", "evaluate"]:
+    if action in ["train", "evaluate", "test"]:
         wandb.finish()
