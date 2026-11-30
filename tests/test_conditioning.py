@@ -1,11 +1,29 @@
 import pytest
 import torch
 
+from diffusion_blocks_plus_plus.llama.data import build_lambdas
 from diffusion_blocks_plus_plus.llama.model import (
     AdaRMS,
     LlamaDiTBlockForCausalLM,
     LlamaDiTConfig,
 )
+
+
+@pytest.mark.parametrize("clean_length", [0, 1, 4, 5])
+def test_per_token_lambdas_with_unequal_clean_and_noisy_lengths(clean_length):
+    embeddings = torch.zeros(2, 5, 8)
+    levels = torch.tensor([1.0, -2.0])
+    actual = build_lambdas(embeddings, levels, "per-token", clean_length=clean_length)
+    expected = levels[:, None].expand(2, 5).clone()
+    expected[:, :clean_length] = 0
+    torch.testing.assert_close(actual, expected)
+
+
+def test_per_token_lambdas_keep_training_default():
+    actual = build_lambdas(torch.zeros(2, 6, 8), 1.0, "per-token")
+    torch.testing.assert_close(
+        actual, torch.tensor([[0, 0, 0, 1, 1, 1]]).float().expand(2, 6)
+    )
 
 
 @pytest.mark.parametrize("bias", [True, False])
