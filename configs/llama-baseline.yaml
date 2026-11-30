@@ -1,3 +1,12 @@
+data_config:
+  sequence_length: 32
+  num_examples_train: 10000
+  batch_size_train: 32
+  num_examples_test: 1000
+  batch_size_test: 32
+train_config:
+  num_epochs: 1
+  warmup_steps: 100
 model_config:
   num_hidden_layers: 3 # 12 / 4 = 3
   num_blocks: 1
