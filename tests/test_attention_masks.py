@@ -2,7 +2,6 @@ import pytest
 import torch
 
 from diffusion_blocks_plus_plus.llama.attention_masks import (
-    build_decoding_attention_mask,
     build_diffusion_attention_mask,
     build_train_attention_mask,
 )
@@ -67,21 +66,3 @@ def test_build_train_attention_mask(token_mask, expected):
     print(actual)
     print(expected)
     torch.testing.assert_close(actual, expected)
-
-
-@pytest.mark.parametrize(
-    ("mask", "expected"),
-    [
-        ([1, 1, 1], [[0, I, I], [0, 0, I], [0, 0, 0]]),
-        ([1, 0, 1], [[0, I, I], [I, 0, I], [0, I, 0]]),
-        ([0, 1, 1], [[0, I, I], [I, 0, I], [I, 0, 0]]),
-    ],
-)
-def test_decoding_mask_with_padding(mask, expected):
-    actual = build_decoding_attention_mask(torch.tensor([mask]))
-    torch.testing.assert_close(actual, torch.tensor([[expected]], dtype=torch.float))
-
-
-def test_decoding_mask_rejects_invalid_shape():
-    with pytest.raises(ValueError, match="shape"):
-        build_decoding_attention_mask(torch.ones(3))

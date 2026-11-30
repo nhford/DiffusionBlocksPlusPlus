@@ -207,20 +207,22 @@ def build_train_attention_mask(token_mask: torch.Tensor):
     return build_bd3lm_train_attention_mask(token_mask, 1)
 
 
-def build_decoding_attention_mask(token_mask: torch.Tensor):
-    """Build a next-token decoding mask of shape [B, 1, S, S].
-
-    token_mask has shape [B, S]: known prompt tokens followed by one noisy
-    slot. Positions serve as group IDs for autoregressive, single-token
-    decoding; the noisy token can attend to every valid prompt token.
-    """
+def build_decoding_attention_mask(
+    token_mask: torch.Tensor, noisy_length: int = 1, block_size: int = 1
+):
+    """Build a decoding mask for a clean prefix and one noisy block."""
     if len(token_mask.shape) != 2:
         raise ValueError(f"Invalid token mask shape: {token_mask.shape=}")
+    if not 1 <= noisy_length <= token_mask.shape[1]:
+        raise ValueError(f"Invalid noisy length: {noisy_length=}")
 
-    clean_mask = token_mask[:, :-1]
-    noisy_mask = token_mask[:, -1:]
+    clean_length = token_mask.shape[1] - noisy_length
     positions = mask_to_pos(token_mask)
+    groups = positions // block_size
 
     return build_diffusion_attention_mask(
-        clean_mask, positions[:, :-1], noisy_mask, positions[:, -1:]
+        token_mask[:, :clean_length],
+        groups[:, :clean_length],
+        token_mask[:, clean_length:],
+        groups[:, clean_length:],
     )

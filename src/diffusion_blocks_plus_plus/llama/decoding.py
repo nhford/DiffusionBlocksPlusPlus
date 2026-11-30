@@ -44,23 +44,23 @@ def predict_noisy_logits(
 
 
 @torch.no_grad()
-def denoise_next_token(
+def denoise_next_block(
     model,
     input_ids: torch.Tensor,
     token_mask: torch.Tensor,
     noise_schedule,
     *,
+    block_size: int = 1,
+    block_length: int | None = None,
+    active_mask: torch.Tensor | None = None,
     num_steps: int = 10,
     sampler: str = "karras_euler",
 ) -> torch.Tensor:
-    """Denoise one next token per prompt and return greedy IDs with shape [B, 1].
+    """Denoise the next token block and return greedy IDs [B, block_length].
 
     input_ids and token_mask describe only the known prompt, with shape [B, L].
-    Each prompt must contain a valid token (use BOS for an empty text prompt).
-    num_steps counts log-SNR levels, followed by a final logit prediction.
-    sampler uses the same Karras and DPM++ solvers as model evaluation.
-    This is single-token autoregressive decoding (BD3-LM block size 1).
-    All input tensors must be on the same device.
+    Active prompt lengths must end at a block boundary. All tokens in the next
+    block are denoised jointly and can attend to each other.
     """
     if input_ids.ndim != 2 or token_mask.shape != input_ids.shape:
         raise ValueError("input_ids and token_mask must have the same shape [B, L]")
@@ -68,8 +68,27 @@ def denoise_next_token(
         raise ValueError("input_ids and token_mask must be on the same device")
     if input_ids.shape[0] == 0 or not token_mask.bool().any(dim=1).all():
         raise ValueError("Each prompt must contain at least one valid token")
+    if type(block_size) is not int or block_size < 1:
+        raise ValueError("block_size must be a positive integer")
     if type(num_steps) is not int or num_steps < 1:
         raise ValueError("num_steps must be an integer of at least 1")
+    if block_length is None:
+        block_length = block_size
+    if type(block_length) is not int or not 1 <= block_length <= block_size:
+        raise ValueError("block_length must be between 1 and block_size")
+
+    if active_mask is None:
+        active_mask = torch.ones(
+            input_ids.shape[0], dtype=torch.bool, device=input_ids.device
+        )
+    if (
+        active_mask.shape != (input_ids.shape[0],)
+        or active_mask.device != input_ids.device
+    ):
+        raise ValueError("active_mask must have shape [B] on the input device")
+    valid_lengths = token_mask.bool().sum(dim=1)
+    if (valid_lengths[active_mask.bool()] % block_size != 0).any():
+        raise ValueError("Active prompt lengths must be divisible by block_size")
 
     device = input_ids.device
     model.set_primary_device(device)
@@ -77,17 +96,24 @@ def denoise_next_token(
     clean_embeddings = model.embed_input_ids(input_ids)
     batch_size = input_ids.shape[0]
 
-    # The mask helper expects the clean prompt followed by one valid noisy slot.
-    combined_mask = torch.cat([token_mask, token_mask.new_ones((batch_size, 1))], dim=1)
-    position_ids = mask_to_pos(combined_mask)
-    attention_mask = build_decoding_attention_mask(combined_mask).to(
-        dtype=clean_embeddings.dtype
+    noisy_mask = active_mask[:, None].expand(batch_size, block_length).to(
+        dtype=token_mask.dtype
     )
+    combined_mask = torch.cat([token_mask, noisy_mask], dim=1)
+    position_ids = mask_to_pos(combined_mask)
+    attention_mask = build_decoding_attention_mask(
+        combined_mask, noisy_length=block_length, block_size=block_size
+    ).to(dtype=clean_embeddings.dtype)
 
-    # Training and evaluation now use unit-variance inputs, with lambda
-    # increasing from high noise to low noise. The sampler handles scaling.
     lambdas = noise_schedule.get_discrete_lambdas(num_steps)
-    noisy_embeddings = torch.randn_like(clean_embeddings[:, :1, :])
+    if block_length == 1:
+        noisy_embeddings = torch.randn_like(clean_embeddings[:, :1, :])
+    else:
+        noisy_embeddings = torch.randn(
+            (batch_size, block_length, clean_embeddings.shape[-1]),
+            dtype=clean_embeddings.dtype,
+            device=device,
+        )
 
     def get_logits(noisy: torch.Tensor, lam: float) -> torch.Tensor:
         return predict_noisy_logits(
@@ -109,6 +135,27 @@ def denoise_next_token(
     return get_logits(noisy_embeddings, lambdas[-1]).argmax(dim=-1)
 
 
+def denoise_next_token(
+    model,
+    input_ids: torch.Tensor,
+    token_mask: torch.Tensor,
+    noise_schedule,
+    *,
+    num_steps: int = 10,
+    sampler: str = "karras_euler",
+) -> torch.Tensor:
+    """Denoise one next token per prompt."""
+    return denoise_next_block(
+        model,
+        input_ids,
+        token_mask,
+        noise_schedule,
+        block_size=1,
+        num_steps=num_steps,
+        sampler=sampler,
+    )
+
+
 @torch.no_grad()
 def generate(
     model,
@@ -117,25 +164,26 @@ def generate(
     noise_schedule,
     *,
     max_new_tokens: int,
+    block_size: int = 1,
     num_steps: int = 10,
     sampler: str = "karras_euler",
     eos_token_id: int | None = None,
     pad_token_id: int | None = None,
 ) -> torch.Tensor:
-    """Generate a continuation by repeatedly denoising one next token.
+    """Generate a continuation by denoising one block at a time.
 
     input_ids and token_mask describe the known prompt with shape [B, L].
     Each row needs a valid token; use BOS for an empty text prompt.
-    max_new_tokens limits continuation length; num_steps counts log-SNR levels
-    per generated token. sampler selects a shared Karras or DPM++ solver.
-    Inputs are not modified. Generation denoises one token at a time.
+    max_new_tokens limits continuation length; block_size controls the number
+    of tokens denoised jointly; num_steps counts log-SNR levels per block.
+    Inputs are not modified. Active prompt lengths must align to block_size.
 
     If eos_token_id is provided, stop each row at its first generated EOS.
     pad_token_id is required if a row finishes before the rest of the batch
     and more tokens are generated. It may equal eos_token_id.
 
-    Return prompt plus continuation IDs with shape [B, L + steps_taken],
-    including original prompt padding and padding for rows that finish early.
+    Return prompt plus continuation IDs, including original prompt padding and
+    padding for rows that finish early. A final partial block is supported.
     max_new_tokens=0 returns a copy of the prompt without running the model.
     """
     if input_ids.ndim != 2 or token_mask.shape != input_ids.shape:
@@ -146,6 +194,8 @@ def generate(
         raise ValueError("Each prompt must contain at least one valid token")
     if type(max_new_tokens) is not int or max_new_tokens < 0:
         raise ValueError("max_new_tokens must be a non-negative integer")
+    if type(block_size) is not int or block_size < 1:
+        raise ValueError("block_size must be a positive integer")
     if type(num_steps) is not int or num_steps < 1:
         raise ValueError("num_steps must be an integer of at least 1")
     for name, token_id in (
@@ -161,36 +211,75 @@ def generate(
         input_ids.shape[0], dtype=torch.bool, device=input_ids.device
     )
 
-    for _ in range(max_new_tokens):
+    for start in range(0, max_new_tokens, block_size):
+        block_length = min(block_size, max_new_tokens - start)
         active = ~finished
-        needs_padding = eos_token_id is not None and bool(finished.any())
-        if needs_padding and pad_token_id is None:
-            raise ValueError(
-                "pad_token_id is required when padding sequences that finish early"
-            )
+        if block_size == 1:
+            needs_padding = eos_token_id is not None and bool(finished.any())
+            if needs_padding and pad_token_id is None:
+                raise ValueError(
+                    "pad_token_id is required when padding sequences that finish early"
+                )
 
-        # Pass only known context; the helper adds its own noisy slot and
-        # rebuilds positions and attention for the growing sequence.
-        next_ids = denoise_next_token(
-            model,
-            current_ids,
-            current_mask,
-            noise_schedule,
-            num_steps=num_steps,
-            sampler=sampler,
-        )
-        if needs_padding:
-            next_ids = next_ids.masked_fill(finished[:, None], pad_token_id)
+            next_ids = denoise_next_token(
+                model,
+                current_ids,
+                current_mask,
+                noise_schedule,
+                num_steps=num_steps,
+                sampler=sampler,
+            )
+            if needs_padding:
+                next_ids = next_ids.masked_fill(finished[:, None], pad_token_id)
+            block_mask = active[:, None].to(dtype=current_mask.dtype)
+        else:
+            next_ids = denoise_next_block(
+                model,
+                current_ids,
+                current_mask,
+                noise_schedule,
+                block_size=block_size,
+                block_length=block_length,
+                active_mask=active,
+                num_steps=num_steps,
+                sampler=sampler,
+            )
+            block_mask = active[:, None].expand_as(next_ids).to(
+                dtype=current_mask.dtype
+            )
+            if eos_token_id is not None:
+                for row in range(next_ids.shape[0]):
+                    if not active[row]:
+                        continue
+                    eos_positions = (next_ids[row] == eos_token_id).nonzero()
+                    if eos_positions.numel():
+                        eos_pos = eos_positions[0].item()
+                        finished[row] = True
+                        if eos_pos + 1 < block_length:
+                            if pad_token_id is None:
+                                raise ValueError(
+                                    "pad_token_id is required when padding after EOS"
+                                )
+                            next_ids[row, eos_pos + 1 :] = pad_token_id
+                            block_mask[row, eos_pos + 1 :] = 0
+
+        if eos_token_id is not None and block_size > 1:
+            more_tokens = start + block_length < max_new_tokens
+            if (
+                more_tokens
+                and finished.any()
+                and not finished.all()
+                and pad_token_id is None
+            ):
+                raise ValueError(
+                    "pad_token_id is required when padding sequences that finish early"
+                )
 
         current_ids = torch.cat([current_ids, next_ids], dim=1)
-        # A newly generated EOS is valid. Only padding added on later steps
-        # is masked out, even when pad_token_id and eos_token_id are equal.
-        current_mask = torch.cat(
-            [current_mask, active[:, None].to(dtype=current_mask.dtype)], dim=1
-        )
-        if eos_token_id is not None:
+        current_mask = torch.cat([current_mask, block_mask], dim=1)
+        if eos_token_id is not None and block_size == 1:
             finished |= active & (next_ids[:, 0] == eos_token_id)
-            if finished.all():
-                break
+        if eos_token_id is not None and finished.all():
+            break
 
     return current_ids

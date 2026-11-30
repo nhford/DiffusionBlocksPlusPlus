@@ -343,11 +343,6 @@ def generate_and_score(
     mauve_output: Path | None = None,
 ) -> None:
     """Generate continuations from held-out prefixes, save JSONL, and score it."""
-    if test_config.bd3_lm_block_size != 1:
-        raise ValueError(
-            "The current Llama decoder generates one token at a time; "
-            "use a checkpoint/config with bd3_lm_block_size=1."
-        )
     if min(
         num_prompts,
         num_generations,
@@ -397,6 +392,7 @@ def generate_and_score(
                 expanded_mask,
                 noise_schedule,
                 max_new_tokens=generation_tokens,
+                block_size=test_config.bd3_lm_block_size,
                 num_steps=test_config.eval_num_steps,
                 sampler=test_config.sampler,
                 eos_token_id=tokenizer.eos_token_id,
@@ -567,12 +563,10 @@ if __name__ == "__main__":
             raise ValueError("test_config must not be none when testing")
         if (
             run_config.train_config is not None
-            and run_config.train_config.bd3_lm_block_size != 1
+            and run_config.train_config.bd3_lm_block_size
+            != run_config.test_config.bd3_lm_block_size
         ):
-            raise ValueError(
-                "The current Llama decoder generates one token at a time; "
-                "use a checkpoint trained with bd3_lm_block_size=1."
-            )
+            raise ValueError("Training and test block sizes must match")
         tokenizer = AutoTokenizer.from_pretrained(
             run_config.data_config.tokenizer_config.name
         )

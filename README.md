@@ -129,9 +129,9 @@ MAUVE uses GPT-2 Large features, scaling factor 0.2, text limit 1,024, automatic
 buckets, and seed 25 by default. Generation uses seed 0 by default; use the same
 `--seed` when comparing model runs.
 
-The current Llama decoder generates one token at a time, so `test` requires a
-checkpoint configured with `bd3_lm_block_size=1`. Blockwise generation for
-larger block sizes is not implemented yet.
+Generation uses the checkpoint's configured `bd3_lm_block_size`, denoising one
+block at a time. Prompt lengths must be divisible by the block size; the default
+32-token prompt aligns with common block sizes such as 1, 8, and 16.
 
 To score generations produced elsewhere, save JSONL records with a `reference`
 and either `generation` or a list of `generations`, then run:
