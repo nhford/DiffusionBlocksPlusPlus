@@ -88,7 +88,7 @@ Add `--invert_timestep_frequencies` only for the inverted checkpoint. For the in
 From the repository root, run the following with a Python environment that has Matplotlib installed.
 
 ```bash
-python inference_results/plot_results.py
+python inference_results/vit/plot_results.py
 ```
 
 The script reads [the recorded sweep CSV](dblock-full-sweep-results.csv) and writes [the side-by-side figure](dblock-full-sweeps.png). Use `--legacy-logs` to regenerate the earlier plot from individual evaluation logs.

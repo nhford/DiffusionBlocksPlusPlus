@@ -109,16 +109,46 @@ uv run main.py test cifar100 --model_type dblock \
     --ckpt_path "$CKPT_PATH" --num_blocks 3 --num_inference_steps 12
 ```
 
+## Llama generation quality
+
+The scorer uses the paper's MAUVE scaling factor (0.2) and 1,024-token text
+limit by default. For a paper-matched cohort, save 1,000 JSONL records, one per
+prompt, each with a `reference` and five 50-token continuations in
+`generations`. Extra fields such as `prompt` are allowed. Both models should
+use the same prompts and references.
+
+```bash
+uv run python -m diffusion_blocks_plus_plus.mauve_eval \
+    --input results/dblock-generations.jsonl
+```
+
+Each line should look like:
+
+```json
+{
+  "prompt": "Once upon a time",
+  "reference": "...human text...",
+  "generations": ["...completion 1...", "...completion 2...", "...completion 3...", "...completion 4...", "...completion 5..."]
+}
+```
+
+One `generation` string per record is also accepted for smaller runs. Scores
+are saved by default under `inference_results/llama/`; pass `--output` to
+choose another result file. The existing inference artifacts are under
+`inference_results/vit/`.
+
 ## Development
 
 **Formatting and Linting**
 To format the code, run
+
 ```sh
 uv run ruff format
 ```
 
 **Testing**
 To test the code, run
+
 ```sh
 uv run pytest -v
 ```
