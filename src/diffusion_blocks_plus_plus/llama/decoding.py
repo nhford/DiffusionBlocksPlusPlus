@@ -56,6 +56,7 @@ def denoise_next_block(
     active_mask: torch.Tensor | None = None,
     num_steps: int = 10,
     sampler: str = "karras_euler",
+    temperature: float,
 ) -> torch.Tensor:
     """Denoise the next token block and return greedy IDs [B, block_length].
 
@@ -128,7 +129,7 @@ def denoise_next_block(
         )
 
     def data_prediction(noisy: torch.Tensor, lam: float) -> torch.Tensor:
-        return model.embed_output_logits(get_logits(noisy, lam))
+        return model.embed_output_logits(get_logits(noisy, lam) / temperature)
 
     noisy_embeddings = sample(
         noisy_embeddings, lambdas, data_prediction, sampler=sampler
@@ -144,6 +145,7 @@ def denoise_next_token(
     *,
     num_steps: int = 10,
     sampler: str = "karras_euler",
+    temperature: float,
 ) -> torch.Tensor:
     """Denoise one next token per prompt."""
     return denoise_next_block(
@@ -154,6 +156,7 @@ def denoise_next_token(
         block_size=1,
         num_steps=num_steps,
         sampler=sampler,
+        temperature=temperature,
     )
 
 
@@ -168,6 +171,7 @@ def generate(
     block_size: int = 1,
     num_steps: int = 10,
     sampler: str = "karras_euler",
+    temperature: float,
     eos_token_id: int | None = None,
     pad_token_id: int | None = None,
 ) -> torch.Tensor:
@@ -229,6 +233,7 @@ def generate(
                 noise_schedule,
                 num_steps=num_steps,
                 sampler=sampler,
+                temperature=temperature,
             )
             if needs_padding:
                 next_ids = next_ids.masked_fill(finished[:, None], pad_token_id)
@@ -244,6 +249,7 @@ def generate(
                 active_mask=active,
                 num_steps=num_steps,
                 sampler=sampler,
+                temperature=temperature,
             )
             # An inactive attention mask does not suppress the returned token IDs.
             # Discard predictions for rows that finished in an earlier block.

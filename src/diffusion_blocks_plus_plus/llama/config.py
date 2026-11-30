@@ -68,6 +68,7 @@ class LlamaTestConfig:
 
     eval_num_steps: int = 4
     sampler: str = "karras_euler"
+    temperature: float = 0.5
     bd3_lm_block_size: int = 1
     num_prompts: int = 1000
     num_generations: int = 5

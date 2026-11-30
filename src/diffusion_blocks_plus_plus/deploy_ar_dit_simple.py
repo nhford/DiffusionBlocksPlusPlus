@@ -1,6 +1,5 @@
 import argparse
 import json
-import math
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -8,11 +7,11 @@ from pathlib import Path
 import pandas
 import torch
 import torch.nn.functional as F
-from transformers import AutoTokenizer
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import LambdaLR, LRScheduler
 from torch.utils.data import DataLoader
 from tqdm import tqdm
+from transformers import AutoTokenizer
 from transformers.modeling_outputs import CausalLMOutputWithPast
 
 import wandb
@@ -376,6 +375,7 @@ def generate_and_score(
             block_size=test_config.bd3_lm_block_size,
             num_steps=test_config.eval_num_steps,
             sampler=test_config.sampler,
+            temperature=test_config.temperature,
             eos_token_id=tokenizer.eos_token_id,
             pad_token_id=pad_token_id,
         )
