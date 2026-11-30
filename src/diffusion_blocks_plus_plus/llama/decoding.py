@@ -214,13 +214,13 @@ def generate(
     for start in range(0, max_new_tokens, block_size):
         block_length = min(block_size, max_new_tokens - start)
         active = ~finished
-        if block_size == 1:
-            needs_padding = eos_token_id is not None and bool(finished.any())
-            if needs_padding and pad_token_id is None:
-                raise ValueError(
-                    "pad_token_id is required when padding sequences that finish early"
-                )
+        needs_padding = eos_token_id is not None and bool(finished.any())
+        if needs_padding and pad_token_id is None:
+            raise ValueError(
+                "pad_token_id is required when padding sequences that finish early"
+            )
 
+        if block_size == 1:
             next_ids = denoise_next_token(
                 model,
                 current_ids,
@@ -244,8 +244,15 @@ def generate(
                 num_steps=num_steps,
                 sampler=sampler,
             )
-            block_mask = active[:, None].expand_as(next_ids).to(
-                dtype=current_mask.dtype
+            # An inactive attention mask does not suppress the returned token IDs.
+            # Discard predictions for rows that finished in an earlier block.
+            if needs_padding:
+                next_ids = next_ids.masked_fill(finished[:, None], pad_token_id)
+            block_mask = (
+                active[:, None]
+                .expand_as(next_ids)
+                .to(dtype=current_mask.dtype)
+                .clone()
             )
             if eos_token_id is not None:
                 for row in range(next_ids.shape[0]):
