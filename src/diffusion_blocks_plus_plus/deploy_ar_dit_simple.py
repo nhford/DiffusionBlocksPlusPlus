@@ -1,12 +1,10 @@
 import argparse
-import math
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
 import pandas
 import torch
-import torch.nn.functional as F
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import LambdaLR, LRScheduler
 from torch.utils.data import DataLoader
@@ -94,16 +92,16 @@ def train_block(
             lam=build_lambdas(features, lambdas, model.timestep_conditioning),
             block_idx=block_idx,
             logits_to_keep=sequence_length - 1,
+            use_liger=True,
+            labels=labels[:, sequence_length - 1 :],
         )
 
         memory_tracker.measure_mem_act()
 
-        logits = outputs.logits
-        assert isinstance(logits, torch.Tensor)
-        assert logits.shape == (batch_size, sequence_length - 1, model.vocab_size)
-        noisy_labels = labels[:, sequence_length - 1 :]
+        loss = outputs.loss
+        assert isinstance(loss, torch.Tensor)
+        assert loss.shape == (batch_size, sequence_length - 1)
         noisy_mask = labels_mask[:, sequence_length - 1 :]
-        loss = F.cross_entropy(logits.permute(0, 2, 1), noisy_labels, reduction="none")
         loss = (loss * noisy_mask).sum() / noisy_mask.sum()
         loss.backward()
 

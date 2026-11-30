@@ -29,6 +29,9 @@ from venv import logger
 
 import torch
 import torch.nn.functional as F
+from liger_kernel.transformers.fused_linear_cross_entropy import (
+    LigerFusedLinearCrossEntropyLoss,
+)
 from torch import nn
 from transformers import LlamaConfig, LlamaPreTrainedModel
 from transformers.cache_utils import Cache, DynamicCache
@@ -686,6 +689,7 @@ class LlamaDiTBlockForCausalLM(LlamaPreTrainedModel):
         cache_position: torch.LongTensor | None = None,
         logits_to_keep: int | torch.Tensor = 0,
         lam: torch.FloatTensor | None = None,
+        use_liger: bool = False,
         **kwargs: Unpack[KwargsForCausalLM],
     ) -> CausalLMOutputWithPast:
         r"""
@@ -737,22 +741,38 @@ class LlamaDiTBlockForCausalLM(LlamaPreTrainedModel):
         )
 
         hidden_states = outputs.last_hidden_state
+        assert hidden_states is not None
+
         # Only compute necessary logits, and do not upcast them to float if we are not computing the loss
         slice_indices = (
             slice(-logits_to_keep, None)
             if isinstance(logits_to_keep, int)
             else logits_to_keep
         )
-        logits = self.lm_head(hidden_states[:, slice_indices, :])
 
+        logits = None
         loss = None
-        if labels is not None:
-            loss = self.loss_function(
-                logits=logits,
-                labels=labels,
-                vocab_size=self.config.vocab_size,
-                **kwargs,
-            )
+
+        if use_liger:
+            if labels is None:
+                raise ValueError("labels must be provided when use_liger is true.")
+            kept = hidden_states[:, slice_indices, :]
+            batch, kept_len, hidden_dim = kept.shape
+            liger_loss = LigerFusedLinearCrossEntropyLoss(reduction="none")
+            loss = liger_loss(
+                self.lm_head.weight,
+                kept.reshape(-1, hidden_dim),
+                labels.reshape(-1),
+            ).view(batch, kept_len)
+        else:
+            logits = self.lm_head(hidden_states[:, slice_indices, :])
+            if labels is not None:
+                loss = self.loss_function(
+                    logits=logits,
+                    labels=labels,
+                    vocab_size=self.config.vocab_size,
+                    **kwargs,
+                )
 
         return CausalLMOutputWithPast(
             loss=loss,
@@ -893,6 +913,8 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
         lam: torch.Tensor | None = None,
         block_idx: int | None = None,
         logits_to_keep: int | torch.Tensor = 0,
+        use_liger: bool = False,
+        labels: torch.Tensor | None = None,
     ):
         if lam is None and self.embed_timesteps:
             raise ValueError("Must specify lam when embed_timesteps is true")
@@ -916,5 +938,7 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
             attention_mask=attention_mask,
             position_ids=position_ids,
             logits_to_keep=logits_to_keep,
+            use_liger=use_liger,
+            labels=labels,
             **timestep_embedding,
         )
