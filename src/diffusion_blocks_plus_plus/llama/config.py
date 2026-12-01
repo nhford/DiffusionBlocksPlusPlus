@@ -76,7 +76,7 @@ class LlamaTestConfig:
     reference_tokens: int = 50
     generation_tokens: int = 50
     seed: int = 0
-    mauve_device: int = -1
+    mauve_device: int = 0
     mauve_max_text_length: int = 1024
     mauve_scaling_factor: float = 2.0
     disable_offloading: bool = False

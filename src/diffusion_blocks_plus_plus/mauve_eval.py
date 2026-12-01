@@ -29,7 +29,7 @@ def score_file(
     input_path: str | Path,
     output_path: str | Path | None = None,
     *,
-    mauve_device: int = -1,
+    mauve_device: int = 0,
     mauve_max_text_length: int = 1024,
     mauve_scaling_factor: float = 2.0,
 ) -> dict:
@@ -89,7 +89,7 @@ def main():
     parser.add_argument(
         "--mauve-device",
         type=int,
-        default=-1,
+        default=0,
         help="MAUVE featurization device (-1 for CPU, 0 or higher for CUDA)",
     )
     parser.add_argument("--mauve-max-len", type=int, default=1024)
