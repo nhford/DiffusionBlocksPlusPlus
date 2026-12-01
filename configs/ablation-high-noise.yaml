@@ -1,4 +1,4 @@
-# Ablation: higher noise distribution (log-normal p_mean raised from -1.2 to 0.0)
+# Ablation: higher noise distribution (log-normal p_mean raised from -1.2 to 3)
 data_config:
   sequence_length: 256
   num_examples_train: 100000
@@ -16,5 +16,4 @@ test_config:
   eval_num_steps: 4
   sampler: dpmpp_2m
 noise_config:
-  p_mean: 5
-  p_std: 1
+  p_mean: 3
