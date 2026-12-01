@@ -10,3 +10,4 @@ uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablat
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-train-embedding-all-blocks.yaml -n ablation-train-embedding-all-blocks
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-block.yaml -n ablation-block-16
 uv run -m diffusion_blocks_plus_plus.deploy_llama train -c configs/ablation-non-dit.yaml -n ablation-train-non-dit
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-normalize-block-timesteps.yaml -n ablation-normalize-block-timesteps
