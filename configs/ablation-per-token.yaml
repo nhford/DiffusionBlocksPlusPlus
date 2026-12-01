@@ -6,6 +6,7 @@ data_config:
   num_examples_test: 1000
   batch_size_test: 256
 model_config:
+  output_embedding_norm: l2
   apply_freq_fix: true
   timestep_conditioning: per-token
   use_timestep_embedding: true
