@@ -885,25 +885,22 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
         self.blocks[block_idx].to(self.primary_device)
         self.is_mapped[block_idx] = False
 
-    def embed_input_ids(self, input_ids: torch.Tensor):
+    def _normalize_embeddings(self, embeddings: torch.Tensor) -> torch.Tensor:
+        if self.output_embedding_norm == "l2":
+            return F.normalize(embeddings, p=2, dim=-1)
         return F.rms_norm(
-            self.input_embedding(input_ids),
+            embeddings,
             normalized_shape=(self.hidden_size,),
             eps=self.rms_norm_eps,
         )
 
+    def embed_input_ids(self, input_ids: torch.Tensor):
+        return self._normalize_embeddings(self.input_embedding(input_ids))
+
     def embed_output_logits(self, logits: torch.Tensor):
         assert logits.shape[-1] == self.vocab_size
         likelihoods = F.softmax(logits, dim=-1)
-        embeddings = self.input_embedding.weight
-        if self.output_embedding_norm == "l2":
-            embeddings = F.normalize(embeddings, p=2, dim=-1)
-        else:
-            embeddings = F.rms_norm(
-                embeddings,
-                normalized_shape=(self.hidden_size,),
-                eps=self.rms_norm_eps,
-            )
+        embeddings = self._normalize_embeddings(self.input_embedding.weight)
         return likelihoods @ embeddings
 
     def normalize_lambda_within_block(
