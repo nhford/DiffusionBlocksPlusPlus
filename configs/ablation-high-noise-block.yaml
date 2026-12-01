@@ -1,0 +1,21 @@
+# Ablation: higher noise distribution (log-normal p_mean raised from -1.2 to 3)
+data_config:
+  sequence_length: 256
+  num_examples_train: 100000
+  batch_size_train: 128
+  num_examples_test: 1000
+  batch_size_test: 256
+model_config:
+  apply_freq_fix: true
+  timestep_conditioning: uniform
+  use_timestep_embedding: true
+train_config:
+  num_epochs: 1
+  warmup_steps: 100
+  bd3_lm_block_size: 16
+test_config:
+  eval_num_steps: 16
+  sampler: dpmpp_2m
+  bd3_lm_block_size: 16
+noise_config:
+  p_mean: 3

@@ -11,3 +11,4 @@ uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablat
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-block.yaml -n ablation-block-16
 uv run -m diffusion_blocks_plus_plus.deploy_llama train -c configs/ablation-non-dit.yaml -n ablation-train-non-dit
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-high-noise.yaml -n ablation-high-noise
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-high-noise-block.yaml -n ablation-high-noise-block
