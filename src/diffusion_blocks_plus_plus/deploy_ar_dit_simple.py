@@ -1,4 +1,5 @@
 import argparse
+import gc
 import json
 from dataclasses import asdict
 from datetime import datetime
@@ -415,6 +416,11 @@ def generate_and_score(
         for record in records:
             output_file.write(json.dumps(record, ensure_ascii=False) + "\n")
     print(f"Saved {len(records)} prompt records to {output_path}")
+
+    model.to("meta")
+    gc.collect()
+    torch.cuda.empty_cache()
+
     result = score_file(
         output_path,
         mauve_output,
