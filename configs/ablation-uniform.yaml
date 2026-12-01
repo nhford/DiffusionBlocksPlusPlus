@@ -1,4 +1,4 @@
-# Ablation: per-token (non-uniform) timestep conditioning
+# Ablation: uniform (non-per-token) timestep conditioning
 data_config:
   sequence_length: 256
   num_examples_train: 100000
@@ -8,7 +8,7 @@ data_config:
 model_config:
   output_embedding_norm: l2
   apply_freq_fix: true
-  timestep_conditioning: per-token
+  timestep_conditioning: uniform
   use_timestep_embedding: true
 train_config:
   num_epochs: 1

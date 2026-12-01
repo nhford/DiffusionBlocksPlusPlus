@@ -198,7 +198,7 @@ class LlamaDiTConfig(LlamaConfig):
         num_blocks=4,
         block_boundaries: list[float] | None = None,
         apply_freq_fix=True,
-        timestep_conditioning="uniform",
+        timestep_conditioning="per-token",
         output_embedding_norm="rms",
         normalize_block_timesteps=True,
         **kwargs,
