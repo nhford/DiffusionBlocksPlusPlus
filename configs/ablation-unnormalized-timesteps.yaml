@@ -4,7 +4,7 @@ data_config:
   num_examples_train: 100000
   batch_size_train: 128
   num_examples_test: 1000
-  batch_size_test: 256
+  batch_size_test: 128
 model_config:
   normalize_block_timesteps: false
   output_embedding_norm: l2
