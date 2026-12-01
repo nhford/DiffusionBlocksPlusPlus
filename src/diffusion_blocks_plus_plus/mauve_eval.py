@@ -31,7 +31,7 @@ def score_file(
     *,
     mauve_device: int = -1,
     mauve_max_text_length: int = 1024,
-    mauve_scaling_factor: float = 0.2,
+    mauve_scaling_factor: float = 2.0,
 ) -> dict:
     references, generations = load_pairs(str(input_path))
     result = mauve.compute_mauve(
