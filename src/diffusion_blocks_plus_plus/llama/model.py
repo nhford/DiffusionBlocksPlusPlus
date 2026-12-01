@@ -199,6 +199,7 @@ class LlamaDiTConfig(LlamaConfig):
         block_boundaries: list[float] | None = None,
         apply_freq_fix=True,
         timestep_conditioning="uniform",
+        output_embedding_norm="rms",
         **kwargs,
     ):
         super().__init__(
@@ -244,6 +245,11 @@ class LlamaDiTConfig(LlamaConfig):
             self.block_boundaries = block_boundaries
         self.apply_freq_fix = apply_freq_fix
         self.timestep_conditioning = timestep_conditioning
+        if output_embedding_norm not in ("rms", "l2"):
+            raise ValueError(
+                f"output_embedding_norm must be 'rms' or 'l2', got {output_embedding_norm!r}."
+            )
+        self.output_embedding_norm = output_embedding_norm
 
 
 class LlamaDiTDecoderLayer(GradientCheckpointingLayer):
@@ -801,6 +807,7 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
         )
         self.embed_timesteps = config.use_timestep_embedding
         self.timestep_conditioning = config.timestep_conditioning
+        self.output_embedding_norm = config.output_embedding_norm
 
         self.blocks = nn.ModuleList()
         for block_idx in range(self.num_blocks):
@@ -884,11 +891,14 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
         assert logits.shape[-1] == self.vocab_size
         likelihoods = F.softmax(logits, dim=-1)
         embeddings = self.input_embedding.weight
-        embeddings = F.rms_norm(
-            embeddings,
-            normalized_shape=(self.hidden_size,),
-            eps=self.rms_norm_eps,
-        )
+        if self.output_embedding_norm == "l2":
+            embeddings = F.normalize(embeddings, p=2, dim=-1)
+        else:
+            embeddings = F.rms_norm(
+                embeddings,
+                normalized_shape=(self.hidden_size,),
+                eps=self.rms_norm_eps,
+            )
         return likelihoods @ embeddings
 
     def get_block_from_lambda(self, lam: float | torch.Tensor) -> int:
