@@ -1,4 +1,4 @@
-# Ablation: base case with timestep embeddings normalized to [0, 1] within each block
+# Ablation: base case with raw (non-normalized) lambda fed to the timestep embedder
 data_config:
   sequence_length: 256
   num_examples_train: 100000
@@ -6,7 +6,7 @@ data_config:
   num_examples_test: 1000
   batch_size_test: 256
 model_config:
-  normalize_block_timesteps: true
+  normalize_block_timesteps: false
   output_embedding_norm: l2
   apply_freq_fix: true
   timestep_conditioning: uniform

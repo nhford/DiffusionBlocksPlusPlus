@@ -200,7 +200,7 @@ class LlamaDiTConfig(LlamaConfig):
         apply_freq_fix=True,
         timestep_conditioning="uniform",
         output_embedding_norm="rms",
-        normalize_block_timesteps=False,
+        normalize_block_timesteps=True,
         **kwargs,
     ):
         super().__init__(
