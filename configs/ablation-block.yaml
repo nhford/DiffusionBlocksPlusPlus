@@ -14,6 +14,7 @@ train_config:
   warmup_steps: 100
   bd3_lm_block_size: 16
 test_config:
+  disable_offloading: true
   eval_num_steps: 16
   sampler: dpmpp_2m
   bd3_lm_block_size: 16

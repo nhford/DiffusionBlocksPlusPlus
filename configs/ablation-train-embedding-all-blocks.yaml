@@ -14,5 +14,6 @@ train_config:
   warmup_steps: 100
   train_embedding_first_block_only: false
 test_config:
+  disable_offloading: true
   eval_num_steps: 4
   sampler: dpmpp_2m
