@@ -3,11 +3,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-uv run -m diffusion_blocks_plus_plus.deploy_llama train -c configs/ablation-non-dit.yaml -n ablation-train-non-dit
-uv run -m diffusion_blocks_plus_plus.deploy_llama test -n test-non-dit -c configs/ablation-non-dit.yaml --load-ckpt outputs/ablation-train-non-dit/checkpoint
-
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-base.yaml -n ablation-base
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-base -c configs/ablation-base.yaml --load-ckpt outputs/ablation-base/checkpoint
+
+uv run -m diffusion_blocks_plus_plus.deploy_llama train -c configs/ablation-non-dit.yaml -n ablation-train-non-dit
+uv run -m diffusion_blocks_plus_plus.deploy_llama test -n test-non-dit -c configs/ablation-non-dit.yaml --load-ckpt outputs/ablation-train-non-dit/checkpoint
 
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-no-freq-fix.yaml -n ablation-no-freq-fix
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-no-freq-fix -c configs/ablation-no-freq-fix.yaml --load-ckpt outputs/ablation-no-freq-fix/checkpoint
