@@ -42,5 +42,5 @@ uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-no-offloa
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-loss-weighting.yaml -n ablation-loss-weighting
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-loss-weighting -c configs/ablation-loss-weighting.yaml --load-ckpt outputs/ablation-loss-weighting/checkpoint
 
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/original.yaml -n original
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-original -c configs/original.yaml --load-ckpt outputs/original/checkpoint
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-original.yaml -n ablation-original
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-original -c configs/ablation-original.yaml --load-ckpt outputs/ablation-original/checkpoint
