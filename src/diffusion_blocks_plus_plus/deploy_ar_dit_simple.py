@@ -210,7 +210,7 @@ def train_all_blocks_per_batch(
     for epoch_idx in tqdm(range(train_config.num_epochs), leave=False, desc="Epoch"):
         progress = tqdm(dataloader, leave=False, desc="Batch")
         for batch_idx, batch in enumerate(progress):
-            for block_idx in range(model.num_blocks):
+            for block_idx in tqdm(range(model.num_blocks), leave=False, desc="Block"):
                 row = train_step(
                     model,
                     block_idx,
