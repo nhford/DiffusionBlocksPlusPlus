@@ -61,6 +61,7 @@ class LlamaTrainConfig:
     bd3_lm_block_size: int = 1
     train_embedding_first_block_only: bool = True
     concurrent_blocks: bool = False
+    use_loss_weighting: bool = False
 
 
 @dataclass

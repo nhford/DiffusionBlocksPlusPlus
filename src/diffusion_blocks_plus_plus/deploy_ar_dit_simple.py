@@ -34,7 +34,7 @@ from .llama.data import (
 )
 from .llama.decoding import generate
 from .llama.model import LlamaDiTForCausalLM
-from .llama.noise_level_manager import NoiseLevelDistribution
+from .llama.noise_level_manager import NoiseLevelDistribution, edm_loss_weight
 from .llama.samplers import sample
 from .llama.vram_tracker import MemoryTracker
 from .mauve_eval import score_file
@@ -102,8 +102,15 @@ def train_step(
     assert isinstance(loss, torch.Tensor)
     assert loss.shape == (batch_size, sequence_length - 1)
     noisy_mask = labels_mask[:, sequence_length - 1 :]
-    loss = (loss * noisy_mask).sum() / noisy_mask.sum()
-    loss.backward()
+
+    if train_config.use_loss_weighting:
+        weights = edm_loss_weight(lambdas)[:, None].to(loss.dtype)
+        weighted_loss = (loss * weights * noisy_mask).sum() / noisy_mask.sum()
+        weighted_loss.backward()
+        loss = (loss * noisy_mask).sum() / noisy_mask.sum()  # For logging
+    else:
+        loss = (loss * noisy_mask).sum() / noisy_mask.sum()
+        loss.backward()
 
     memory_tracker.measure_mem_grad(block_idx)
 

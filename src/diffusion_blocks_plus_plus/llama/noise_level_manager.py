@@ -106,3 +106,17 @@ class NoiseLevelDistribution:
         cdf_points = np.linspace(cdf_max, cdf_min, num_steps)
         log_stdevs = self.p_mean + self.p_std * norm.ppf(cdf_points)
         return (-log_stdevs).astype(np.float32).tolist()
+
+
+def edm_loss_weight(lambdas: torch.Tensor, sigma_data: float = 0.5) -> torch.Tensor:
+    """Loss weighting in the style of Appendix C of DiffusionBlocks.
+
+    Args:
+        lambdas: A tensor containing log-SNR values.
+        sigma_data: The data standard deviation.
+
+    Returns:
+        A tensor with the same shape as `lambdas` containing the weights.
+    """
+    sigma = torch.exp(-lambdas.float())
+    return (sigma**2 + sigma_data**2) / (sigma * sigma_data) ** 2

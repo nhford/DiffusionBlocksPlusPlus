@@ -38,3 +38,6 @@ uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-block-kar
 
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-no-offloading.yaml -n ablation-no-offloading
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-no-offloading -c configs/ablation-no-offloading.yaml --load-ckpt outputs/ablation-no-offloading/checkpoint
+
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-loss-weighting.yaml -n ablation-loss-weighting
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-loss-weighting -c configs/ablation-loss-weighting.yaml --load-ckpt outputs/ablation-loss-weighting/checkpoint
