@@ -198,7 +198,9 @@ class LlamaDiTConfig(LlamaConfig):
         num_blocks=4,
         block_boundaries: list[float] | None = None,
         apply_freq_fix=True,
-        timestep_conditioning="uniform",
+        timestep_conditioning="per-token",
+        output_embedding_norm="rms",
+        normalize_block_timesteps=True,
         **kwargs,
     ):
         super().__init__(
@@ -244,6 +246,14 @@ class LlamaDiTConfig(LlamaConfig):
             self.block_boundaries = block_boundaries
         self.apply_freq_fix = apply_freq_fix
         self.timestep_conditioning = timestep_conditioning
+        if output_embedding_norm not in ("rms", "l2"):
+            raise ValueError(
+                f"output_embedding_norm must be 'rms' or 'l2', got {output_embedding_norm!r}."
+            )
+        self.output_embedding_norm = output_embedding_norm
+        # If True, the lambda fed to each block's timestep embedder is rescaled
+        # to [0, 1] relative to that block's lambda range.
+        self.normalize_block_timesteps = normalize_block_timesteps
 
 
 class LlamaDiTDecoderLayer(GradientCheckpointingLayer):
@@ -801,6 +811,8 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
         )
         self.embed_timesteps = config.use_timestep_embedding
         self.timestep_conditioning = config.timestep_conditioning
+        self.output_embedding_norm = config.output_embedding_norm
+        self.normalize_block_timesteps = config.normalize_block_timesteps
 
         self.blocks = nn.ModuleList()
         for block_idx in range(self.num_blocks):
@@ -873,23 +885,33 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
         self.blocks[block_idx].to(self.primary_device)
         self.is_mapped[block_idx] = False
 
-    def embed_input_ids(self, input_ids: torch.Tensor):
+    def _normalize_embeddings(self, embeddings: torch.Tensor) -> torch.Tensor:
+        if self.output_embedding_norm == "l2":
+            return F.normalize(embeddings, p=2, dim=-1)
         return F.rms_norm(
-            self.input_embedding(input_ids),
-            normalized_shape=(self.hidden_size,),
-            eps=self.rms_norm_eps,
-        )
-
-    def embed_output_logits(self, logits: torch.Tensor):
-        assert logits.shape[-1] == self.vocab_size
-        likelihoods = F.softmax(logits, dim=-1)
-        embeddings = self.input_embedding.weight
-        embeddings = F.rms_norm(
             embeddings,
             normalized_shape=(self.hidden_size,),
             eps=self.rms_norm_eps,
         )
+
+    def embed_input_ids(self, input_ids: torch.Tensor):
+        return self._normalize_embeddings(self.input_embedding(input_ids))
+
+    def embed_output_logits(self, logits: torch.Tensor):
+        assert logits.shape[-1] == self.vocab_size
+        likelihoods = F.softmax(logits, dim=-1)
+        embeddings = self._normalize_embeddings(self.input_embedding.weight)
         return likelihoods @ embeddings
+
+    def normalize_lambda_within_block(
+        self, lam: torch.Tensor, block_idx: int
+    ) -> torch.Tensor:
+        """Rescale lambda to [0, 1] within the block's lambda range. Clean
+        positions (lambda == 0, used by per-token conditioning) stay at 0."""
+        lower = self.block_boundaries[block_idx]
+        upper = self.block_boundaries[block_idx + 1]
+        normalized = ((lam - lower) / (upper - lower)).clamp(0.0, 1.0)
+        return torch.where(lam == 0, torch.zeros_like(lam), normalized)
 
     def get_block_from_lambda(self, lam: float | torch.Tensor) -> int:
         """Select by log-SNR (lambda = -log sigma); exact boundaries use the
@@ -954,6 +976,8 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
 
         target_block = self.blocks[block_idx]
 
+        if self.embed_timesteps and self.normalize_block_timesteps:
+            lam = self.normalize_lambda_within_block(lam, block_idx)
         timestep_embedding = {"lam": lam} if self.embed_timesteps else {}
 
         return target_block(

@@ -1,17 +1,19 @@
-# Ablation: base case (freq fix, uniform timestep conditioning)
+# Ablation: base case (freq fix, per-token timestep conditioning)
 data_config:
   sequence_length: 256
   num_examples_train: 100000
   batch_size_train: 128
   num_examples_test: 1000
-  batch_size_test: 256
+  batch_size_test: 128
 model_config:
+  output_embedding_norm: l2
   apply_freq_fix: true
-  timestep_conditioning: uniform
+  timestep_conditioning: per-token
   use_timestep_embedding: true
 train_config:
   num_epochs: 1
   warmup_steps: 100
 test_config:
+  disable_offloading: true
   eval_num_steps: 4
-  sampler: dpmpp_2m
+  sampler: karras_euler

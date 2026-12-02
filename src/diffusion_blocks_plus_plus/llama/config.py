@@ -60,6 +60,8 @@ class LlamaTrainConfig:
     num_epochs: int = 10
     bd3_lm_block_size: int = 1
     train_embedding_first_block_only: bool = True
+    concurrent_blocks: bool = False
+    use_loss_weighting: bool = False
 
 
 @dataclass
@@ -68,7 +70,7 @@ class LlamaTestConfig:
 
     eval_num_steps: int = 4
     sampler: str = "karras_euler"
-    temperature: float = 0.5
+    temperature: float = 1.0
     bd3_lm_block_size: int = 1
     num_prompts: int = 1000
     num_generations: int = 5
@@ -76,9 +78,9 @@ class LlamaTestConfig:
     reference_tokens: int = 50
     generation_tokens: int = 50
     seed: int = 0
-    mauve_device: int = -1
+    mauve_device: int = 0
     mauve_max_text_length: int = 1024
-    mauve_scaling_factor: float = 0.2
+    mauve_scaling_factor: float = 2.0
     disable_offloading: bool = False
 
 

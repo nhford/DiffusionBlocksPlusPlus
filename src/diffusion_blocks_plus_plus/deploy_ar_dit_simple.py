@@ -1,4 +1,5 @@
 import argparse
+import gc
 import json
 from dataclasses import asdict
 from datetime import datetime
@@ -33,10 +34,108 @@ from .llama.data import (
 )
 from .llama.decoding import generate
 from .llama.model import LlamaDiTForCausalLM
-from .llama.noise_level_manager import NoiseLevelDistribution
+from .llama.noise_level_manager import NoiseLevelDistribution, edm_loss_weight
 from .llama.samplers import sample
 from .llama.vram_tracker import MemoryTracker
 from .mauve_eval import score_file
+
+
+def train_step(
+    model: LlamaDiTForCausalLM,
+    block_idx: int,
+    batch: dict,
+    device: torch.device,
+    noise_schedule: NoiseLevelDistribution,
+    train_config: LlamaTrainConfig,
+    optimizer: AdamW,
+    memory_tracker: MemoryTracker,
+) -> dict:
+    """Run one forward/backward/optimizer step of one block on one batch.
+
+    Does not step the LR scheduler. Returns the metrics row for the step,
+    including the learning rate the step used.
+    """
+    lambda_min, lambda_max = (
+        model.block_boundaries[block_idx],
+        model.block_boundaries[block_idx + 1],
+    )
+    batch_size, sequence_length = batch["input_ids"].shape
+
+    memory_tracker.reset()
+    memory_tracker.measure_mem_weights(block_idx)
+    memory_tracker.begin_forward()
+
+    token_ids = batch["input_ids"].to(device)
+    assert isinstance(token_ids, torch.Tensor)
+    assert token_ids.shape == (batch_size, sequence_length)
+
+    masked_positions = batch["attention_mask"].to(device)
+    assert isinstance(masked_positions, torch.Tensor)
+    assert masked_positions.shape == (batch_size, sequence_length)
+
+    features, position_ids, lambdas, attention, labels, labels_mask = (
+        prepare_training_batch(
+            input_ids=token_ids,
+            input_embeddings=model.embed_input_ids(token_ids),
+            token_mask=masked_positions,
+            block_lambda_min=lambda_min,
+            block_lambda_max=lambda_max,
+            distribution=noise_schedule,
+            bd3_lm_block_size=train_config.bd3_lm_block_size,
+        )
+    )
+
+    outputs: CausalLMOutputWithPast = model(
+        inputs_embeds=features,
+        attention_mask=attention,
+        position_ids=position_ids,
+        lam=build_lambdas(features, lambdas, model.timestep_conditioning),
+        block_idx=block_idx,
+        logits_to_keep=sequence_length - 1,
+        use_liger=True,
+        labels=labels[:, sequence_length - 1 :],
+    )
+
+    memory_tracker.measure_mem_act()
+
+    loss = outputs.loss
+    assert isinstance(loss, torch.Tensor)
+    assert loss.shape == (batch_size, sequence_length - 1)
+    noisy_mask = labels_mask[:, sequence_length - 1 :]
+
+    if train_config.use_loss_weighting:
+        weights = edm_loss_weight(lambdas)[:, None].to(loss.dtype)
+        weighted_loss = (loss * weights * noisy_mask).sum() / noisy_mask.sum()
+        weighted_loss.backward()
+        loss = (loss * noisy_mask).sum() / noisy_mask.sum()  # For logging
+    else:
+        loss = (loss * noisy_mask).sum() / noisy_mask.sum()
+        loss.backward()
+
+    memory_tracker.measure_mem_grad(block_idx)
+
+    current_lr = optimizer.param_groups[0]["lr"]
+    optimizer.step()
+
+    memory_tracker.measure_mem_optim()
+
+    optimizer.zero_grad()
+
+    return {"loss": loss.item(), "lr": current_lr, **memory_tracker.as_dict()}
+
+
+def log_train_row(block_idx: int, step: int, row: dict) -> None:
+    if wandb.run is None:
+        return
+    prefix = f"train/block_{block_idx}"
+    wandb.log(
+        {
+            f"{prefix}/step": step,
+            f"{prefix}/loss": row["loss"],
+            f"{prefix}/lr": row["lr"],
+            **{f"vmem/{prefix}/{k}": v for k, v in row.items() if k.startswith("mem_")},
+        }
+    )
 
 
 def train_block(
@@ -52,90 +151,81 @@ def train_block(
 ):
     model.train()
 
-    lambda_min, lambda_max = (
-        model.block_boundaries[block_idx],
-        model.block_boundaries[block_idx + 1],
-    )
-
     memory_tracker = MemoryTracker(model, optimizer, device)
 
     results = []
 
     progress = tqdm(dataloader, leave=False, desc="Batch")
     for batch_idx, batch in enumerate(progress):
-        batch_size, sequence_length = batch["input_ids"].shape
-
-        memory_tracker.reset()
-        memory_tracker.measure_mem_weights(block_idx)
-        memory_tracker.begin_forward()
-
-        token_ids = batch["input_ids"].to(device)
-        assert isinstance(token_ids, torch.Tensor)
-        assert token_ids.shape == (batch_size, sequence_length)
-
-        masked_positions = batch["attention_mask"].to(device)
-        assert isinstance(masked_positions, torch.Tensor)
-        assert masked_positions.shape == (batch_size, sequence_length)
-
-        features, position_ids, lambdas, attention, labels, labels_mask = (
-            prepare_training_batch(
-                input_ids=token_ids,
-                input_embeddings=model.embed_input_ids(token_ids),
-                token_mask=masked_positions,
-                block_lambda_min=lambda_min,
-                block_lambda_max=lambda_max,
-                distribution=noise_schedule,
-                bd3_lm_block_size=train_config.bd3_lm_block_size,
-            )
+        row = train_step(
+            model,
+            block_idx,
+            batch,
+            device,
+            noise_schedule,
+            train_config,
+            optimizer,
+            memory_tracker,
         )
-
-        outputs: CausalLMOutputWithPast = model(
-            inputs_embeds=features,
-            attention_mask=attention,
-            position_ids=position_ids,
-            lam=build_lambdas(features, lambdas, model.timestep_conditioning),
-            block_idx=block_idx,
-            logits_to_keep=sequence_length - 1,
-            use_liger=True,
-            labels=labels[:, sequence_length - 1 :],
-        )
-
-        memory_tracker.measure_mem_act()
-
-        loss = outputs.loss
-        assert isinstance(loss, torch.Tensor)
-        assert loss.shape == (batch_size, sequence_length - 1)
-        noisy_mask = labels_mask[:, sequence_length - 1 :]
-        loss = (loss * noisy_mask).sum() / noisy_mask.sum()
-        loss.backward()
-
-        memory_tracker.measure_mem_grad(block_idx)
-
-        current_lr = optimizer.param_groups[0]["lr"]
-        optimizer.step()
         scheduler.step()
-
-        memory_tracker.measure_mem_optim()
-
-        optimizer.zero_grad()
-
-        row = {"batch_idx": batch_idx, "loss": loss.item(), **memory_tracker.as_dict()}
+        row = {"batch_idx": batch_idx, **row}
         results.append(row)
-        if wandb.run is not None:
-            prefix = f"train/block_{block_idx}"
-            wandb.log(
-                {
-                    f"{prefix}/step": step_offset + batch_idx,
-                    f"{prefix}/loss": row["loss"],
-                    f"{prefix}/lr": current_lr,
-                    **{
-                        f"vmem/{prefix}/{k}": v
-                        for k, v in row.items()
-                        if k.startswith("mem_")
-                    },
-                }
-            )
-        progress.set_postfix({"loss": loss.item()})
+        log_train_row(block_idx, step_offset + batch_idx, row)
+        progress.set_postfix({"loss": row["loss"]})
+    return results
+
+
+def train_all_blocks_per_batch(
+    model: LlamaDiTForCausalLM,
+    dataloader: DataLoader,
+    device: torch.device,
+    noise_schedule: NoiseLevelDistribution,
+    train_config: LlamaTrainConfig,
+) -> list[dict]:
+    """Train with the block loop innermost: epoch > batch > block.
+
+    Requires every block resident on the device (offloading disabled). The
+    embedding and all blocks share one optimizer, so the embedding is trained
+    on every block. The LR scheduler steps once per batch, so the LR schedule
+    counts batches exactly as in the block-outermost loop.
+    """
+    model.train()
+    for param in model.input_embedding.parameters():
+        param.requires_grad_(True)
+
+    optimizer = AdamW(
+        [
+            *model.input_embedding.parameters(),
+            *(p for block in model.blocks for p in block.parameters()),
+        ],
+        lr=train_config.learning_rate,
+    )
+    scheduler = LambdaLR(
+        optimizer=optimizer,
+        lr_lambda=lambda step: min((step + 1) / train_config.warmup_steps, 1.0),
+    )
+    memory_tracker = MemoryTracker(model, optimizer, device)
+
+    results = []
+    for epoch_idx in tqdm(range(train_config.num_epochs), leave=False, desc="Epoch"):
+        progress = tqdm(dataloader, leave=False, desc="Batch")
+        for batch_idx, batch in enumerate(progress):
+            for block_idx in tqdm(range(model.num_blocks), leave=False, desc="Block"):
+                row = train_step(
+                    model,
+                    block_idx,
+                    batch,
+                    device,
+                    noise_schedule,
+                    train_config,
+                    optimizer,
+                    memory_tracker,
+                )
+                row = {"block_idx": block_idx, "batch_idx": batch_idx, **row}
+                results.append(row)
+                log_train_row(block_idx, epoch_idx * len(dataloader) + batch_idx, row)
+            scheduler.step()
+            progress.set_postfix({"loss": row["loss"]})
     return results
 
 
@@ -160,6 +250,13 @@ def train_model(
                 f"train/block_{block_idx}/*",
                 step_metric=f"train/block_{block_idx}/step",
             )
+
+    if train_config.concurrent_blocks:
+        model.disable_offloading = True
+        model.set_primary_device(device)
+        return train_all_blocks_per_batch(
+            model, dataloader, device, noise_schedule, train_config
+        )
 
     for block_idx in tqdm(range(model.num_blocks), desc="Block"):
         model.set_primary_device(device)
@@ -415,6 +512,11 @@ def generate_and_score(
         for record in records:
             output_file.write(json.dumps(record, ensure_ascii=False) + "\n")
     print(f"Saved {len(records)} prompt records to {output_path}")
+
+    model.to("meta")
+    gc.collect()
+    torch.cuda.empty_cache()
+
     result = score_file(
         output_path,
         mauve_output,
