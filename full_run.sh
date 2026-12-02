@@ -35,3 +35,6 @@ uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-block-kar
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-block-karras_heun-64 -c configs/block-sweep/karras_heun-64.yaml --load-ckpt outputs/ablation-block-16/checkpoint
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-block-karras_midpoint-8 -c configs/block-sweep/karras_midpoint-8.yaml --load-ckpt outputs/ablation-block-16/checkpoint
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-block-karras_midpoint-64 -c configs/block-sweep/karras_midpoint-64.yaml --load-ckpt outputs/ablation-block-16/checkpoint
+
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-no-offloading.yaml -n ablation-no-offloading
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-no-offloading -c configs/ablation-no-offloading.yaml --load-ckpt outputs/ablation-no-offloading/checkpoint
