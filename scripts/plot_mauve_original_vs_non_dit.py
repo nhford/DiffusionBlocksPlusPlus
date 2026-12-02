@@ -9,7 +9,7 @@ RESULTS = ROOT / "inference_results" / "llama"
 OUT = ROOT / "figures" / "mauve_original_vs_non_dit.pdf"
 
 VARIANTS = [
-    ("Original", "ablation-no-offloading"),
+    ("DiT", "ablation-no-offloading"),
     ("Non-DiT", "ablation-train-non-dit"),
 ]
 
@@ -27,6 +27,7 @@ def main() -> None:
     bars = ax.bar(labels, scores, width=0.55, color=plt.get_cmap("tab10").colors[: len(labels)])
     ax.bar_label(bars, fmt="%.3f", padding=3)
     ax.set_ylabel("MAUVE score")
+    ax.set_title("MAUVE vs. Model Architecture")
     ax.set_ylim(0, 1.05)
     ax.spines[["top", "right"]].set_visible(False)
     fig.patch.set_alpha(0)

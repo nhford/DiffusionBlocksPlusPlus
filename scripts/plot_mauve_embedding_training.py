@@ -9,7 +9,7 @@ RESULTS = ROOT / "inference_results" / "llama"
 OUT = ROOT / "figures" / "mauve_embedding_training.pdf"
 
 VARIANTS = [
-    ("Concurrent", "ablation-no-offloading"),
+    ("Concurrent\n(Original)", "ablation-no-offloading"),
     ("Independent\n(Naive)", "ablation-train-embedding-all-blocks"),
     ("Ours", "ablation-base"),
 ]
@@ -28,6 +28,7 @@ def main() -> None:
     bars = ax.bar(labels, scores, width=0.55, color=plt.get_cmap("tab10").colors[: len(labels)])
     ax.bar_label(bars, fmt="%.3f", padding=3)
     ax.set_ylabel("MAUVE score")
+    ax.set_title("MAUVE vs. Embedding Training Method")
     ax.set_ylim(0, 1.05)
     ax.spines[["top", "right"]].set_visible(False)
     fig.patch.set_alpha(0)

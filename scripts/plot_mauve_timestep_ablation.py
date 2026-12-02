@@ -31,7 +31,7 @@ def main() -> None:
     bars = ax.bar(labels, scores, width=0.65, color=plt.get_cmap("tab10").colors[: len(labels)])
     ax.bar_label(bars, fmt="%.3f", padding=3)
     ax.set_ylabel("MAUVE score")
-    ax.set_xlabel("Modification")
+    ax.set_title("MAUVE vs. Timestep Embedding")
     ax.set_ylim(min(scores) - 0.05, 1.0)
     ax.spines[["top", "right"]].set_visible(False)
     fig.patch.set_alpha(0)
