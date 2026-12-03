@@ -99,12 +99,14 @@ def load_data(data_config: LlamaDataConfig, *, load_train: bool = True):
         else:
             dataset = load_dataset(
                 path=data_config.dataset_name,
-                split=(
-                    split_name
-                    if num_examples is None
-                    else f"{split_name}[:{num_examples}]"
-                ),
-            ).map(
+                split=split_name,
+            )
+            # Shuffle before partitioning so the subset is a random sample
+            # rather than the first N examples. Fixed seed keeps it reproducible.
+            dataset = dataset.shuffle(seed=0)
+            if num_examples is not None:
+                dataset = dataset.select(range(min(num_examples, len(dataset))))
+            dataset = dataset.map(
                 function=tokenize_function,
                 batched=True,
                 remove_columns=["text"],
