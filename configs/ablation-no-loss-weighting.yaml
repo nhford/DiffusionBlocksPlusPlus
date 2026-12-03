@@ -1,4 +1,4 @@
-# Ablation: base case with raw (non-normalized) lambda fed to the timestep embedder
+# Ablation: original without EDM loss weighting
 data_config:
   sequence_length: 256
   num_examples_train: 100000
@@ -6,7 +6,6 @@ data_config:
   num_examples_test: 1000
   batch_size_test: 128
 model_config:
-  normalize_block_timesteps: false
   output_embedding_norm: l2
   apply_freq_fix: true
   timestep_conditioning: per-token
@@ -14,6 +13,8 @@ model_config:
 train_config:
   num_epochs: 1
   warmup_steps: 100
+  concurrent_blocks: true
+  use_loss_weighting: false
 test_config:
   disable_offloading: true
   eval_num_steps: 4

@@ -657,7 +657,7 @@ if __name__ == "__main__":
         tokenizer.padding_side = run_config.data_config.tokenizer_config.padding_side
         output_path = args.output or (
             Path("inference_results/llama")
-            / f"{Path(checkpoint_load_path).parent.name}-generations.jsonl"
+            / f"{args.name or Path(checkpoint_load_path).parent.name}-generations.jsonl"
         )
         generate_and_score(
             model,

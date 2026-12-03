@@ -3,8 +3,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-base.yaml -n ablation-base
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-base -c configs/ablation-base.yaml --load-ckpt outputs/ablation-base/checkpoint
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-original.yaml -n ablation-original
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-original -c configs/ablation-original.yaml --load-ckpt outputs/ablation-original/checkpoint
 
 uv run -m diffusion_blocks_plus_plus.deploy_llama train -c configs/ablation-non-dit.yaml -n ablation-train-non-dit
 uv run -m diffusion_blocks_plus_plus.deploy_llama test -n test-non-dit -c configs/ablation-non-dit.yaml --load-ckpt outputs/ablation-train-non-dit/checkpoint
@@ -21,9 +21,6 @@ uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-no-timest
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-train-embedding-all-blocks.yaml -n ablation-train-embedding-all-blocks
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-train-embedding-all-blocks -c configs/ablation-train-embedding-all-blocks.yaml --load-ckpt outputs/ablation-train-embedding-all-blocks/checkpoint
 
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-unnormalized-timesteps.yaml -n ablation-unnormalized-timesteps
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-unnormalized-timesteps -c configs/ablation-unnormalized-timesteps.yaml --load-ckpt outputs/ablation-unnormalized-timesteps/checkpoint
-
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-block.yaml -n ablation-block-16
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-block-dpmpp_2m-8 -c configs/block-sweep/dpmpp_2m-8.yaml --load-ckpt outputs/ablation-block-16/checkpoint
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-block-dpmpp_2m-64 -c configs/block-sweep/dpmpp_2m-64.yaml --load-ckpt outputs/ablation-block-16/checkpoint
@@ -36,11 +33,9 @@ uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-block-kar
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-block-karras_midpoint-8 -c configs/block-sweep/karras_midpoint-8.yaml --load-ckpt outputs/ablation-block-16/checkpoint
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-block-karras_midpoint-64 -c configs/block-sweep/karras_midpoint-64.yaml --load-ckpt outputs/ablation-block-16/checkpoint
 
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-no-offloading.yaml -n ablation-no-offloading
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-no-offloading -c configs/ablation-no-offloading.yaml --load-ckpt outputs/ablation-no-offloading/checkpoint
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-sequential-blocks.yaml -n ablation-sequential-blocks
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-sequential-blocks -c configs/ablation-sequential-blocks.yaml --load-ckpt outputs/ablation-sequential-blocks/checkpoint
 
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-loss-weighting.yaml -n ablation-loss-weighting
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-loss-weighting -c configs/ablation-loss-weighting.yaml --load-ckpt outputs/ablation-loss-weighting/checkpoint
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-no-loss-weighting.yaml -n ablation-no-loss-weighting
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-no-loss-weighting -c configs/ablation-no-loss-weighting.yaml --load-ckpt outputs/ablation-no-loss-weighting/checkpoint
 
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple train -c configs/ablation-original.yaml -n ablation-original
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-original -c configs/ablation-original.yaml --load-ckpt outputs/ablation-original/checkpoint

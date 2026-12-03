@@ -13,6 +13,8 @@ model_config:
 train_config:
   num_epochs: 1
   warmup_steps: 100
+  concurrent_blocks: true
+  use_loss_weighting: true
 test_config:
   disable_offloading: true
   eval_num_steps: 4
