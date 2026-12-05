@@ -10,7 +10,7 @@ model_config:
 train_config: null
 test_config:
   disable_offloading: true
-  eval_num_steps: 64
+  eval_num_steps: 16
   sampler: karras_euler
   num_prompts: 128
   num_generations: 1

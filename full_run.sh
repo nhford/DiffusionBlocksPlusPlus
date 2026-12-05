@@ -41,5 +41,5 @@ uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n test-no-loss-w
 
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n kv-cache-memory-baseline -c configs/kv-cache-memory-baseline.yaml --load-ckpt outputs/ablation-base/checkpoint
 uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n kv-cache-memory-uniform -c configs/kv-cache-memory-uniform.yaml --load-ckpt outputs/ablation-uniform/checkpoint
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n kv-cache-memory-baseline-64 -c configs/kv-cache-memory-baseline-64.yaml --load-ckpt outputs/ablation-base/checkpoint
-uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n kv-cache-memory-uniform-64 -c configs/kv-cache-memory-uniform-64.yaml --load-ckpt outputs/ablation-uniform/checkpoint
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n kv-cache-memory-baseline-16 -c configs/kv-cache-memory-baseline-16.yaml --load-ckpt outputs/ablation-base/checkpoint
+uv run -m diffusion_blocks_plus_plus.deploy_ar_dit_simple test -n kv-cache-memory-uniform-16 -c configs/kv-cache-memory-uniform-16.yaml --load-ckpt outputs/ablation-uniform/checkpoint
