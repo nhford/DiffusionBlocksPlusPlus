@@ -1,5 +1,6 @@
 import torch
 from tqdm import tqdm
+from transformers.cache_utils import DynamicCache
 from transformers.modeling_outputs import CausalLMOutputWithPast
 
 from .attention_masks import build_decoding_attention_mask, mask_to_pos
@@ -16,10 +17,16 @@ def predict_noisy_logits(
     position_ids,
     lam,
     device,
+    kv_cache: dict[float | int, DynamicCache],
 ):
     """Predict clean token logits from constant-variance noisy embeddings."""
     model.set_primary_device(device)
     model.eval()
+    block_idx = model.get_block_from_lambda(lam)
+    key = lam if model.timestep_conditioning == "uniform" else block_idx
+    cache = kv_cache.setdefault(key, DynamicCache())
+    cached_length = cache.get_seq_length()
+    clean_embeddings = clean_embeddings[:, cached_length:]
     inputs_embeds = torch.cat([clean_embeddings, noisy_embeddings], dim=1)
     lambdas = build_lambdas(
         inputs_embeds,
@@ -32,13 +39,20 @@ def predict_noisy_logits(
     block_idx = model.get_block_from_lambda(lam)
     outputs: CausalLMOutputWithPast = model(
         inputs_embeds=inputs_embeds,
-        attention_mask=attention_mask,
-        position_ids=position_ids,
+        attention_mask=attention_mask[:, :, cached_length:],
+        position_ids=position_ids[:, cached_length:],
+        cache_position=torch.arange(
+            cached_length, cached_length + inputs_embeds.shape[1], device=device
+        ),
         lam=lambdas,
         block_idx=block_idx,
         logits_to_keep=noisy_embeddings.shape[1],
-        use_cache=False,
+        use_cache=True,
+        past_key_values=cache,
     )
+    # Keep the clean KV and discard the noisy block's, which is rewritten at
+    # the same positions on the next call.
+    cache.crop(cached_length + clean_embeddings.shape[1])
     logits = outputs.logits
     assert logits is not None
     return logits
@@ -57,6 +71,7 @@ def denoise_next_block(
     num_steps: int = 10,
     sampler: str = "karras_euler",
     temperature: float,
+    kv_cache: dict[float | int, DynamicCache],
 ) -> torch.Tensor:
     """Denoise the next token block and return greedy IDs [B, block_length].
 
@@ -126,6 +141,7 @@ def denoise_next_block(
             position_ids,
             lam,
             device,
+            kv_cache,
         )
 
     def data_prediction(noisy: torch.Tensor, lam: float) -> torch.Tensor:
@@ -146,6 +162,7 @@ def denoise_next_token(
     num_steps: int = 10,
     sampler: str = "karras_euler",
     temperature: float,
+    kv_cache: dict[float | int, DynamicCache],
 ) -> torch.Tensor:
     """Denoise one next token per prompt."""
     return denoise_next_block(
@@ -157,6 +174,7 @@ def denoise_next_token(
         num_steps=num_steps,
         sampler=sampler,
         temperature=temperature,
+        kv_cache=kv_cache,
     )
 
 
@@ -172,6 +190,7 @@ def generate(
     num_steps: int = 10,
     sampler: str = "karras_euler",
     temperature: float,
+    kv_cache: dict[float | int, DynamicCache],
     eos_token_id: int | None = None,
     pad_token_id: int | None = None,
 ) -> torch.Tensor:
@@ -234,6 +253,7 @@ def generate(
                 num_steps=num_steps,
                 sampler=sampler,
                 temperature=temperature,
+                kv_cache=kv_cache,
             )
             if needs_padding:
                 next_ids = next_ids.masked_fill(finished[:, None], pad_token_id)
@@ -250,6 +270,7 @@ def generate(
                 num_steps=num_steps,
                 sampler=sampler,
                 temperature=temperature,
+                kv_cache=kv_cache,
             )
             # An inactive attention mask does not suppress the returned token IDs.
             # Discard predictions for rows that finished in an earlier block.

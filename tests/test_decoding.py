@@ -38,6 +38,7 @@ def test_finished_rows_stay_padded_across_blocks(
         max_new_tokens=max_new_tokens,
         block_size=2,
         temperature=0.01,
+        kv_cache={},
         eos_token_id=2,
         pad_token_id=pad_token_id,
     )
@@ -83,6 +84,7 @@ def test_block_generation_stops_when_all_rows_finish(monkeypatch):
         max_new_tokens=6,
         block_size=2,
         temperature=0.01,
+        kv_cache={},
         eos_token_id=2,
     )
     assert len(calls) == 1
@@ -105,5 +107,6 @@ def test_block_generation_requires_padding_for_staggered_eos(monkeypatch):
             max_new_tokens=4,
             block_size=2,
             temperature=0.01,
+            kv_cache={},
             eos_token_id=2,
         )

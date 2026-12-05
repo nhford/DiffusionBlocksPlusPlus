@@ -440,6 +440,9 @@ def generate_and_score(
 
     required_tokens = test_config.prompt_tokens + test_config.reference_tokens
     records = []
+    kv_cache_bytes = 0
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
     pad_token_id = tokenizer.pad_token_id
     if pad_token_id is None:
         pad_token_id = tokenizer.eos_token_id
@@ -462,6 +465,7 @@ def generate_and_score(
         expanded_mask = prompt_mask.repeat_interleave(
             test_config.num_generations, dim=0
         )
+        kv_cache = {}
         generated = generate(
             model,
             expanded_ids,
@@ -472,8 +476,17 @@ def generate_and_score(
             num_steps=test_config.eval_num_steps,
             sampler=test_config.sampler,
             temperature=test_config.temperature,
+            kv_cache=kv_cache,
             eos_token_id=tokenizer.eos_token_id,
             pad_token_id=pad_token_id,
+        )
+        kv_cache_bytes = max(
+            kv_cache_bytes,
+            sum(
+                tensor.nbytes
+                for cache in kv_cache.values()
+                for tensor in (*cache.key_cache, *cache.value_cache)
+            ),
         )
 
         for row_idx, (prompt, reference) in enumerate(
@@ -512,6 +525,13 @@ def generate_and_score(
         for record in records:
             output_file.write(json.dumps(record, ensure_ascii=False) + "\n")
     print(f"Saved {len(records)} prompt records to {output_path}")
+
+    memory = {"test/kv_cache_bytes": kv_cache_bytes}
+    if device.type == "cuda":
+        memory["test/peak_memory_bytes"] = torch.cuda.max_memory_allocated(device)
+    if wandb.run is not None:
+        wandb.log(memory)
+        wandb.summary.update(memory)
 
     model.to("meta")
     gc.collect()

@@ -960,6 +960,8 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
         use_cache: bool | None = None,
         use_liger: bool = False,
         labels: torch.Tensor | None = None,
+        past_key_values: Cache | None = None,
+        cache_position: torch.LongTensor | None = None,
     ):
         if lam is None and self.embed_timesteps:
             raise ValueError("Must specify lam when embed_timesteps is true")
@@ -988,5 +990,7 @@ class LlamaDiTForCausalLM(LlamaPreTrainedModel):
             use_cache=use_cache,
             use_liger=use_liger,
             labels=labels,
+            past_key_values=past_key_values,
+            cache_position=cache_position,
             **timestep_embedding,
         )
