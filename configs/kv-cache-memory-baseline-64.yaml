@@ -1,0 +1,16 @@
+data_config:
+  sequence_length: 256
+  num_examples_test: 128
+  batch_size_test: 128
+model_config:
+  output_embedding_norm: l2
+  apply_freq_fix: true
+  timestep_conditioning: per-token
+  use_timestep_embedding: true
+train_config: null
+test_config:
+  disable_offloading: true
+  eval_num_steps: 64
+  sampler: karras_euler
+  num_prompts: 128
+  num_generations: 1
