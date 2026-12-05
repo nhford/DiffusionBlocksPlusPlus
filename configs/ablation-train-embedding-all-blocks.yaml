@@ -13,7 +13,7 @@ model_config:
 train_config:
   num_epochs: 1
   warmup_steps: 100
-  concurrent_blocks: true
+  concurrent_blocks: false
   use_loss_weighting: true
   train_embedding_first_block_only: false
 test_config:
